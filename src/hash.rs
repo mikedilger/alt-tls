@@ -53,7 +53,11 @@ impl rc::hash::Hash for Algorithm {
     }
 
     fn output_len(&self) -> usize {
-        32
+        match &self {
+            Algorithm::Blake3 => 32,
+            Algorithm::Sha256 => 32,
+            Algorithm::Sha384 => 48,
+        }
     }
 }
 
