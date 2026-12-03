@@ -11,8 +11,8 @@ const IANA_BLAKE3_HASH_ALGORITHM_CODE: u8 = 230;
 pub(crate) enum Algorithm {
     Blake3,
     Sha256,
-    #[allow(dead_code)]
     Sha384,
+    Sha512,
 }
 
 /// A Hash context
@@ -21,6 +21,7 @@ enum Context {
     Blake3(Box<blake3::Hasher>),
     Sha256(Box<sha2::Sha256>),
     Sha384(Box<sha2::Sha384>),
+    Sha512(Box<sha2::Sha512>),
 }
 
 impl rc::hash::Hash for Algorithm {
@@ -29,6 +30,7 @@ impl rc::hash::Hash for Algorithm {
             Algorithm::Blake3 => Box::new(Context::Blake3(Box::new(blake3::Hasher::new()))),
             Algorithm::Sha256 => Box::new(Context::Sha256(Box::new(sha2::Sha256::new()))),
             Algorithm::Sha384 => Box::new(Context::Sha384(Box::new(sha2::Sha384::new()))),
+            Algorithm::Sha512 => Box::new(Context::Sha512(Box::new(sha2::Sha512::new()))),
         }
     }
 
@@ -41,6 +43,7 @@ impl rc::hash::Hash for Algorithm {
             }
             Algorithm::Sha256 => rc::hash::Output::new(&sha2::Sha256::digest(data)[..]),
             Algorithm::Sha384 => rc::hash::Output::new(&sha2::Sha384::digest(data)[..]),
+            Algorithm::Sha512 => rc::hash::Output::new(&sha2::Sha512::digest(data)[..]),
         }
     }
 
@@ -49,6 +52,7 @@ impl rc::hash::Hash for Algorithm {
             Algorithm::Blake3 => rc::hash::HashAlgorithm::Unknown(IANA_BLAKE3_HASH_ALGORITHM_CODE),
             Algorithm::Sha256 => rc::hash::HashAlgorithm::SHA256,
             Algorithm::Sha384 => rc::hash::HashAlgorithm::SHA384,
+            Algorithm::Sha512 => rc::hash::HashAlgorithm::SHA512,
         }
     }
 
@@ -57,6 +61,7 @@ impl rc::hash::Hash for Algorithm {
             Algorithm::Blake3 => 32,
             Algorithm::Sha256 => 32,
             Algorithm::Sha384 => 48,
+            Algorithm::Sha512 => 64,
         }
     }
 }
@@ -69,6 +74,7 @@ impl Context {
             }
             Self::Sha256(context) => rc::hash::Output::new(&context.finalize()[..]),
             Self::Sha384(context) => rc::hash::Output::new(&context.finalize()[..]),
+            Self::Sha512(context) => rc::hash::Output::new(&context.finalize()[..]),
         }
     }
 }
@@ -94,6 +100,7 @@ impl rc::hash::Context for Context {
             }
             Self::Sha256(context) => context.update(data),
             Self::Sha384(context) => context.update(data),
+            Self::Sha512(context) => context.update(data),
         }
     }
 }

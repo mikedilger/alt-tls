@@ -32,6 +32,9 @@ impl rc::hmac::Hmac for AltHmac {
             crate::hash::Algorithm::Sha384 => Box::new(AltHmacKey::Sha384(
                 Hmac::<sha2::Sha384>::new_from_slice(key).unwrap(),
             )),
+            crate::hash::Algorithm::Sha512 => Box::new(AltHmacKey::Sha512(
+                Hmac::<sha2::Sha512>::new_from_slice(key).unwrap(),
+            )),
         }
     }
 
@@ -40,6 +43,7 @@ impl rc::hmac::Hmac for AltHmac {
             crate::hash::Algorithm::Blake3 => 32,
             crate::hash::Algorithm::Sha256 => sha2::Sha256::output_size(),
             crate::hash::Algorithm::Sha384 => sha2::Sha384::output_size(),
+            crate::hash::Algorithm::Sha512 => sha2::Sha512::output_size(),
         }
     }
 }
@@ -48,6 +52,7 @@ pub enum AltHmacKey {
     Blake3(Box<blake3::Hasher>),
     Sha256(hmac::Hmac<sha2::Sha256>),
     Sha384(hmac::Hmac<sha2::Sha384>),
+    Sha512(hmac::Hmac<sha2::Sha512>),
 }
 
 impl rc::hmac::Key for AltHmacKey {
@@ -80,6 +85,15 @@ impl rc::hmac::Key for AltHmacKey {
                 ctx.update(last);
                 rc::hmac::Tag::new(&ctx.finalize().into_bytes()[..])
             }
+            AltHmacKey::Sha512(hmac) => {
+                let mut ctx = hmac.clone();
+                ctx.update(first);
+                for m in middle {
+                    ctx.update(m);
+                }
+                ctx.update(last);
+                rc::hmac::Tag::new(&ctx.finalize().into_bytes()[..])
+            }
         }
     }
 
@@ -88,6 +102,47 @@ impl rc::hmac::Key for AltHmacKey {
             AltHmacKey::Blake3(_) => 32,
             AltHmacKey::Sha256(_) => sha2::Sha256::output_size(),
             AltHmacKey::Sha384(_) => sha2::Sha384::output_size(),
+            AltHmacKey::Sha512(_) => sha2::Sha512::output_size(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustls::crypto::hash::Hash;
+    use rustls::crypto::hmac::Hmac as _;
+
+    // FIPS 180-4 example: SHA-512("abc")
+    const SHA512_ABC: &str = "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a\
+                              2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f";
+
+    // RFC 4231 test case 2: HMAC-SHA-512(key = "Jefe", "what do ya want for nothing?")
+    const HMAC_SHA512_JEFE: &str = "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea250554\
+                                    9758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737";
+
+    #[test]
+    fn sha512_known_answer() {
+        let alg = HashAlgorithm::Sha512;
+        assert_eq!(alg.output_len(), 64);
+        assert_eq!(hex::encode(alg.hash(b"abc").as_ref()), SHA512_ABC);
+
+        // Incremental, including a fork part way through
+        let mut ctx = alg.start();
+        ctx.update(b"a");
+        let fork = ctx.fork();
+        ctx.update(b"bc");
+        assert_eq!(hex::encode(ctx.finish().as_ref()), SHA512_ABC);
+        let mut fork = fork;
+        fork.update(b"bc");
+        assert_eq!(hex::encode(fork.fork_finish().as_ref()), SHA512_ABC);
+    }
+
+    #[test]
+    fn hmac_sha512_known_answer() {
+        let key = AltHmac(HashAlgorithm::Sha512).with_key(b"Jefe");
+        assert_eq!(key.tag_len(), 64);
+        let tag = key.sign_concat(b"what do ", &[b"ya want ", b"for "], b"nothing?");
+        assert_eq!(hex::encode(tag.as_ref()), HMAC_SHA512_JEFE);
     }
 }

@@ -302,6 +302,62 @@ fn test_data_transfer_aes128_p521() {
     data_transfer(crate::TLS13_AES_128_GCM_SHA256, crate::kx::SECP521R1);
 }
 
+#[test]
+fn test_data_transfer_aes256sha512_mlkem1024() {
+    data_transfer(crate::TLS13_AES_256_GCM_SHA512, crate::kx::MLKEM1024);
+}
+
+#[test]
+fn test_data_transfer_aes256sha512_hybrid() {
+    data_transfer(
+        crate::TLS13_AES_256_GCM_SHA512,
+        crate::kx::SECP384R1MLKEM1024,
+    );
+}
+
+#[test]
+fn test_data_transfer_aes256sha512_p521() {
+    data_transfer(crate::TLS13_AES_256_GCM_SHA512, crate::kx::SECP521R1);
+}
+
+#[test]
+fn test_data_transfer_aes256sha512_p384() {
+    data_transfer(crate::TLS13_AES_256_GCM_SHA512, crate::kx::SECP384R1);
+}
+
+#[test]
+fn test_data_transfer_aes256sha512_x25519() {
+    data_transfer(crate::TLS13_AES_256_GCM_SHA512, crate::kx::X25519);
+}
+
+#[test]
+fn test_data_transfer_chacha20sha512_mlkem1024() {
+    data_transfer(crate::TLS13_CHACHA20_POLY1305_SHA512, crate::kx::MLKEM1024);
+}
+
+#[test]
+fn test_data_transfer_chacha20sha512_hybrid() {
+    data_transfer(
+        crate::TLS13_CHACHA20_POLY1305_SHA512,
+        crate::kx::SECP384R1MLKEM1024,
+    );
+}
+
+#[test]
+fn test_data_transfer_chacha20sha512_p521() {
+    data_transfer(crate::TLS13_CHACHA20_POLY1305_SHA512, crate::kx::SECP521R1);
+}
+
+#[test]
+fn test_data_transfer_chacha20sha512_p384() {
+    data_transfer(crate::TLS13_CHACHA20_POLY1305_SHA512, crate::kx::SECP384R1);
+}
+
+#[test]
+fn test_data_transfer_chacha20sha512_x25519() {
+    data_transfer(crate::TLS13_CHACHA20_POLY1305_SHA512, crate::kx::X25519);
+}
+
 /// Mutually authenticate, then transfer data both ways, using exactly this cipher
 /// suite and key exchange group
 fn data_transfer(

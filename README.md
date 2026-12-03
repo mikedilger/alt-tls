@@ -69,6 +69,8 @@ public key as PEM.
     * `X25519` (classical, not post-quantum)
 * Cipher suites, in preference order:
     * `TLS13_CHACHA20_POLY1305_BLAKE3` (non-standard; only interoperates with alt-tls)
+    * `TLS13_AES_256_GCM_SHA512` (non-standard; only interoperates with alt-tls)
+    * `TLS13_CHACHA20_POLY1305_SHA512` (non-standard; only interoperates with alt-tls)
     * `TLS13_CHACHA20_POLY1305_SHA256`
     * `TLS13_AES_256_GCM_SHA384`
     * `TLS13_AES_128_GCM_SHA256`
@@ -121,7 +123,7 @@ certificate requests (e.g. `-verify 1` for `openssl s_server`, as above).
 
 We currently are using these:
 
-sha256, sha384: [RustCrypto/hashes](https://github.com/RustCrypto/hashes)
+sha256, sha384, sha512: [RustCrypto/hashes](https://github.com/RustCrypto/hashes)
 
 blake3: [BLAKE3-team/BLAKE3](https://github.com/BLAKE3-team/BLAKE3)
 

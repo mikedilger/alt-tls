@@ -6,8 +6,10 @@
 //! * Authentication: Ed25519 raw public keys
 //! * Key exchange, in preference order: ML-KEM-1024, SecP384r1MLKEM1024 (hybrid), P-521,
 //!   P-384, X25519
-//! * Cipher suites, in preference order: `TLS13_CHACHA20_POLY1305_BLAKE3` (non-standard),
-//!   `TLS13_CHACHA20_POLY1305_SHA256`, `TLS13_AES_256_GCM_SHA384`, `TLS13_AES_128_GCM_SHA256`
+//! * Cipher suites, in preference order: `TLS13_CHACHA20_POLY1305_BLAKE3`,
+//!   `TLS13_AES_256_GCM_SHA512`, `TLS13_CHACHA20_POLY1305_SHA512` (these three are
+//!   non-standard), `TLS13_CHACHA20_POLY1305_SHA256`, `TLS13_AES_256_GCM_SHA384`,
+//!   `TLS13_AES_128_GCM_SHA256`
 //!
 //! See [`server_config`] and [`client_config`] for the quickest way to get going:
 //!
@@ -236,6 +238,8 @@ impl rustls::client::ResolvesClientCert for NoClientRawPublicKey {
 /// * Signature algorithm/scheme is ED25519 only
 /// * Cipher suites supported include
 ///     * TLS13_CHACHA20_POLY1305_BLAKE3 (non standard)
+///     * TLS13_AES_256_GCM_SHA512 (non standard)
+///     * TLS13_CHACHA20_POLY1305_SHA512 (non standard)
 ///     * TLS13_CHACHA20_POLY1305_SHA256
 ///     * TLS13_AES_256_GCM_SHA384
 ///     * TLS13_AES_128_GCM_SHA256
@@ -276,6 +280,8 @@ struct Provider;
 
 pub static ALL_CIPHER_SUITES: &[rustls::SupportedCipherSuite] = &[
     tls13::TLS13_CHACHA20_POLY1305_BLAKE3,
+    tls13::TLS13_AES_256_GCM_SHA512,
+    tls13::TLS13_CHACHA20_POLY1305_SHA512,
     tls13::TLS13_CHACHA20_POLY1305_SHA256,
     tls13::TLS13_AES_256_GCM_SHA384,
     tls13::TLS13_AES_128_GCM_SHA256,
