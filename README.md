@@ -146,15 +146,25 @@ $ openssl s_server -accept '[::]:4433' -tls1_3 -cert /tmp/cert.pem \
     -key examples/server_private_key.pem -enable_server_rpk -enable_client_rpk -verify 1 -www
 ```
 
-### Known limitation
+### Known limitations
 
-A client from `client_config()`, with or without an identity, can only connect to raw
-public key servers that request client authentication. RFC 7250 §4.2 says a server that
-does not request a client certificate must omit the `client_certificate_type` extension,
-but rustls 0.23 aborts the handshake when that extension is missing
-(`IncorrectCertificateTypeExtension`). Servers built with `server_config()` always request
-client authentication, so alt-tls peers are unaffected; with other servers, enable client
-certificate requests (e.g. `-verify 1` for `openssl s_server`, as above).
+**Client authentication.** A client from `client_config()`, with or without an identity, can
+only connect to raw public key servers that request client authentication. RFC 7250 §4.2
+says a server that does not request a client certificate must omit the
+`client_certificate_type` extension, but rustls 0.23 aborts the handshake when that
+extension is missing (`IncorrectCertificateTypeExtension`). Servers built with
+`server_config()` always request client authentication, so alt-tls peers are unaffected;
+with other servers, enable client certificate requests (e.g. `-verify 1` for
+`openssl s_server`, as above).
+
+**No external PSKs.** TLS 1.3 also allows pre-shared keys provisioned out of band (RFC 8446
+§2.2; RFC 9258 PSK importers), but rustls 0.23 has no API for them: it only uses PSKs that
+it issued itself for session resumption, computing their binders from its own stored
+sessions. A rustls crypto provider supplies cryptographic primitives, not handshake logic,
+so alt-tls cannot add external PSK support on its own. Session resumption does work: a
+resumed handshake still performs a fresh key exchange (`psk_dhe_ke`), so forward secrecy and
+post-quantum key exchange are kept, and peers keep the identities from their original full
+handshake. Session caches belong to a `ServerConfig` or `ClientConfig`.
 
 ## Cryptography Providers
 
