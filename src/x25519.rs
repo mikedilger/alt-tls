@@ -35,12 +35,14 @@ impl crypto::ActiveKeyExchange for KeyExchange {
     }
 }
 
-pub const ALL_KX_GROUPS: &[&dyn SupportedKxGroup] = &[&X25519 as &dyn SupportedKxGroup];
+pub const ALL_KX_GROUPS: &[&dyn SupportedKxGroup] = &[X25519];
+
+pub static X25519: &dyn SupportedKxGroup = &X25519Group;
 
 #[derive(Debug)]
-pub struct X25519;
+struct X25519Group;
 
-impl crypto::SupportedKxGroup for X25519 {
+impl crypto::SupportedKxGroup for X25519Group {
     fn start(&self) -> Result<Box<dyn crypto::ActiveKeyExchange>, rustls::Error> {
         let priv_key = x25519_dalek::EphemeralSecret::random_from_rng(&mut rand_core::UnwrapErr(
             getrandom::SysRng,
