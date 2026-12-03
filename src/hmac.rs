@@ -20,7 +20,7 @@ impl rc::hmac::Hmac for AltHmac {
                 } else {
                     // Otherwise use the key (zero-padded if less than 32 bytes)
                     let mut nkey: [u8; 32] = [0; 32];
-                    nkey.copy_from_slice(key);
+                    nkey[..key.len()].copy_from_slice(key);
                     Box::new(AltHmacKey::Blake3(Box::new(blake3::Hasher::new_keyed(
                         &nkey,
                     ))))
