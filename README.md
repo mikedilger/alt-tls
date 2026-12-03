@@ -5,8 +5,9 @@ that already know each other's public keys. There are no certificates and no cer
 authorities: peers authenticate with [RFC 7250](https://www.rfc-editor.org/rfc/rfc7250) raw
 public keys, and a peer's identity *is* its public key.
 
-It uses modern alternates: Ed25519 signatures, X25519 key exchange, and BLAKE3 for hashing
-and HMAC substitution in a non-standard cipher suite.
+It uses modern alternates: post-quantum ML-KEM-1024 key exchange (pure, or hybrid with
+P-384), Ed25519 signatures, and BLAKE3 for hashing and HMAC substitution in a non-standard
+cipher suite.
 
 ## Usage
 
@@ -38,7 +39,7 @@ no identity of its own passes `None` to `client_config()`.
 The server name passed to `rustls::ClientConnection::new` is not used for authentication.
 
 Use `configured_provider()` and the `*_with_provider` config functions to restrict the
-cipher suites.
+cipher suites or key exchange groups.
 
 ## Identity Management
 
@@ -59,7 +60,11 @@ public key as PEM.
 
 * TLS 1.3 only
 * Signature algorithm: Ed25519 only
-* Key exchange: X25519 only
+* Key exchange groups, in preference order (see the `kx` module):
+    * `MLKEM1024`: pure ML-KEM-1024 (FIPS 203, draft-ietf-tls-mlkem)
+    * `SECP384R1MLKEM1024`: hybrid P-384 ECDHE + ML-KEM-1024 (codepoint 0x11ED,
+      draft-ietf-tls-ecdhe-mlkem)
+    * `X25519` (classical, not post-quantum)
 * Cipher suites, in preference order:
     * `TLS13_CHACHA20_POLY1305_BLAKE3` (non-standard; only interoperates with alt-tls)
     * `TLS13_CHACHA20_POLY1305_SHA256`
@@ -81,10 +86,11 @@ $ cargo run --example server
 $ cargo run --example client
 ```
 
-They also interoperate with OpenSSL 3.2+ (tested with 4.1). As a client:
+They also interoperate with OpenSSL 3.2+, or 3.5+ for the ML-KEM groups (tested with 4.1).
+As a client (choose a group with `-groups MLKEM1024`, `SecP384r1MLKEM1024` or `X25519`):
 
 ```
-$ openssl s_client -connect '[::1]:4433' -tls1_3 \
+$ openssl s_client -connect '[::1]:4433' -tls1_3 -groups MLKEM1024 \
     -enable_server_rpk -enable_client_rpk -expected-rpks examples/server_public_key.pem
 ```
 
@@ -121,6 +127,8 @@ chacha20poly1305, aes-gcm: [RustCrypto/AEADs](https://github.com/RustCrypto/AEAD
 hmac: [RustCrypto/MACs](https://github.com/RustCrypto/MACs)
 
 ed25519 and x25519: [curve25519-dalek](https://github.com/dalek-cryptography/curve25519-dalek)
+
+ml-kem, p384: [RustCrypto/KEMs](https://github.com/RustCrypto/KEMs), [RustCrypto/elliptic-curves](https://github.com/RustCrypto/elliptic-curves)
 
 HPKE: [hpke-rs](https://crates.io/crates/hpke-rs) with its RustCrypto backend
 

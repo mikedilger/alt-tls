@@ -4,7 +4,7 @@
 //! [RFC 7250] raw public keys, and a peer's identity *is* its public key.
 //!
 //! * Authentication: Ed25519 raw public keys
-//! * Key exchange: X25519
+//! * Key exchange, in preference order: ML-KEM-1024, SecP384r1MLKEM1024 (hybrid), X25519
 //! * Cipher suites, in preference order: `TLS13_CHACHA20_POLY1305_BLAKE3` (non-standard),
 //!   `TLS13_CHACHA20_POLY1305_SHA256`, `TLS13_AES_256_GCM_SHA384`, `TLS13_AES_128_GCM_SHA256`
 //!
@@ -52,6 +52,7 @@ pub use error::Error;
 mod hash;
 mod hmac;
 pub mod hpke;
+pub mod kx;
 mod quic;
 mod rpk;
 pub use rpk::RawPublicKeyVerifier;
@@ -230,6 +231,7 @@ impl rustls::client::ResolvesClientCert for NoClientRawPublicKey {
 /// configuration:
 ///
 /// * TLS is 1.3 only
+/// * Key exchange is ML-KEM-1024, SecP384r1MLKEM1024 or X25519 (see [`kx`])
 /// * Signature algorithm/scheme is ED25519 only
 /// * Cipher suites supported include
 ///     * TLS13_CHACHA20_POLY1305_BLAKE3 (non standard)
@@ -239,7 +241,7 @@ impl rustls::client::ResolvesClientCert for NoClientRawPublicKey {
 pub fn provider() -> CryptoProvider {
     CryptoProvider {
         cipher_suites: ALL_CIPHER_SUITES.to_vec(),
-        kx_groups: x25519::ALL_KX_GROUPS.to_vec(),
+        kx_groups: kx::ALL_KX_GROUPS.to_vec(),
         signature_verification_algorithms: SUPPORTED_ALGORITHMS,
         secure_random: &Provider,
         key_provider: &Provider,
@@ -256,7 +258,7 @@ pub fn configured_provider(
 ) -> CryptoProvider {
     CryptoProvider {
         cipher_suites,
-        kx_groups: x25519::ALL_KX_GROUPS.to_vec(),
+        kx_groups: kx::ALL_KX_GROUPS.to_vec(),
         signature_verification_algorithms: SUPPORTED_ALGORITHMS,
         secure_random: &Provider,
         key_provider: &Provider,

@@ -33,6 +33,8 @@ rand_core = "0.10"
 rustls = { version = "0.23", default-features = false, features = [ "logging" ] }
 sha2 = { version = "0.11", default-features = false }
 x25519-dalek = "3"
+ml-kem = { version = "0.3", default-features = false, features = ["alloc", "zeroize"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdh", "arithmetic", "alloc"] }
 
 [dev-dependencies]
 env_logger = "0.11"

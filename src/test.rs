@@ -192,22 +192,74 @@ fn provider(
 
 #[test]
 fn test_data_transfer_blake3_x25519() {
-    data_transfer(crate::TLS13_CHACHA20_POLY1305_BLAKE3, crate::x25519::X25519);
+    data_transfer(crate::TLS13_CHACHA20_POLY1305_BLAKE3, crate::kx::X25519);
 }
 
 #[test]
 fn test_data_transfer_chacha20_x25519() {
-    data_transfer(crate::TLS13_CHACHA20_POLY1305_SHA256, crate::x25519::X25519);
+    data_transfer(crate::TLS13_CHACHA20_POLY1305_SHA256, crate::kx::X25519);
 }
 
 #[test]
 fn test_data_transfer_aes256_x25519() {
-    data_transfer(crate::TLS13_AES_256_GCM_SHA384, crate::x25519::X25519);
+    data_transfer(crate::TLS13_AES_256_GCM_SHA384, crate::kx::X25519);
 }
 
 #[test]
 fn test_data_transfer_aes128_x25519() {
-    data_transfer(crate::TLS13_AES_128_GCM_SHA256, crate::x25519::X25519);
+    data_transfer(crate::TLS13_AES_128_GCM_SHA256, crate::kx::X25519);
+}
+
+#[test]
+fn test_data_transfer_blake3_mlkem1024() {
+    data_transfer(crate::TLS13_CHACHA20_POLY1305_BLAKE3, crate::kx::MLKEM1024);
+}
+
+#[test]
+fn test_data_transfer_chacha20_mlkem1024() {
+    data_transfer(crate::TLS13_CHACHA20_POLY1305_SHA256, crate::kx::MLKEM1024);
+}
+
+#[test]
+fn test_data_transfer_aes256_mlkem1024() {
+    data_transfer(crate::TLS13_AES_256_GCM_SHA384, crate::kx::MLKEM1024);
+}
+
+#[test]
+fn test_data_transfer_aes128_mlkem1024() {
+    data_transfer(crate::TLS13_AES_128_GCM_SHA256, crate::kx::MLKEM1024);
+}
+
+#[test]
+fn test_data_transfer_blake3_hybrid() {
+    data_transfer(
+        crate::TLS13_CHACHA20_POLY1305_BLAKE3,
+        crate::kx::SECP384R1MLKEM1024,
+    );
+}
+
+#[test]
+fn test_data_transfer_chacha20_hybrid() {
+    data_transfer(
+        crate::TLS13_CHACHA20_POLY1305_SHA256,
+        crate::kx::SECP384R1MLKEM1024,
+    );
+}
+
+#[test]
+fn test_data_transfer_aes256_hybrid() {
+    data_transfer(
+        crate::TLS13_AES_256_GCM_SHA384,
+        crate::kx::SECP384R1MLKEM1024,
+    );
+}
+
+#[test]
+fn test_data_transfer_aes128_hybrid() {
+    data_transfer(
+        crate::TLS13_AES_128_GCM_SHA256,
+        crate::kx::SECP384R1MLKEM1024,
+    );
 }
 
 /// Mutually authenticate, then transfer data both ways, using exactly this cipher

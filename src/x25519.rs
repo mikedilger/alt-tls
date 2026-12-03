@@ -35,8 +35,6 @@ impl crypto::ActiveKeyExchange for KeyExchange {
     }
 }
 
-pub const ALL_KX_GROUPS: &[&dyn SupportedKxGroup] = &[X25519];
-
 pub static X25519: &dyn SupportedKxGroup = &X25519Group;
 
 #[derive(Debug)]

@@ -1,0 +1,309 @@
+//! Key exchange groups for TLS 1.3
+//!
+//! * [`MLKEM1024`]: pure ML-KEM-1024 (FIPS 203), per draft-ietf-tls-mlkem
+//! * [`SECP384R1MLKEM1024`]: hybrid P-384 ECDHE + ML-KEM-1024, per draft-ietf-tls-ecdhe-mlkem
+//! * [`X25519`]: classical X25519 ECDHE (not post-quantum)
+//!
+//! ML-KEM is a KEM rather than a Diffie-Hellman function, so the client sends an
+//! encapsulation key and the server replies with a ciphertext. rustls supports this
+//! through [`SupportedKxGroup::start_and_complete`] on the server side.
+
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+
+use ml_kem::kem::{Decapsulate, Encapsulate, Kem, KeyExport, TryKeyInit};
+use ml_kem::{MlKem1024, ml_kem_1024};
+use rustls::crypto::{ActiveKeyExchange, CompletedKeyExchange, SharedSecret, SupportedKxGroup};
+use rustls::ffdhe_groups::FfdheGroup;
+use rustls::{Error, NamedGroup, PeerMisbehaved, ProtocolVersion};
+
+/// IANA codepoint for SecP384r1MLKEM1024 (draft-ietf-tls-ecdhe-mlkem).
+/// rustls 0.23 does not name this group, so we use `NamedGroup::Unknown`.
+pub const SECP384R1MLKEM1024_CODEPOINT: u16 = 0x11ED;
+
+const MLKEM1024_ENCAP_KEY_LEN: usize = 1568;
+const MLKEM1024_CIPHERTEXT_LEN: usize = 1568;
+const SECP384R1_POINT_LEN: usize = 97; // uncompressed: 0x04 || X || Y
+
+const INVALID_KEY_SHARE: Error = Error::PeerMisbehaved(PeerMisbehaved::InvalidKeyShare);
+
+pub use crate::x25519::X25519;
+
+/// Key exchange groups offered by default, most preferred first.
+pub static ALL_KX_GROUPS: &[&dyn SupportedKxGroup] = &[MLKEM1024, SECP384R1MLKEM1024, X25519];
+
+/// Pure ML-KEM-1024 (NIST security category 5; CNSA 2.0).
+pub static MLKEM1024: &dyn SupportedKxGroup = &MlKem1024Group;
+
+/// Hybrid SecP384r1MLKEM1024: P-384 ECDHE combined with ML-KEM-1024.
+///
+/// Per draft-ietf-tls-ecdhe-mlkem the classical (ECDHE) component comes first in both
+/// the key shares and the concatenated shared secret.
+pub static SECP384R1MLKEM1024: &dyn SupportedKxGroup = &Secp384r1MlKem1024Group;
+
+fn rng() -> rand_core::UnwrapErr<getrandom::SysRng> {
+    rand_core::UnwrapErr(getrandom::SysRng)
+}
+
+// ---------------------------------------------------------------------------
+// ML-KEM-1024
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+struct MlKem1024Group;
+
+impl MlKem1024Group {
+    /// Server side: encapsulate to the client's encapsulation key.
+    /// Returns (ciphertext, shared secret).
+    fn encapsulate(client_share: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Error> {
+        if client_share.len() != MLKEM1024_ENCAP_KEY_LEN {
+            return Err(INVALID_KEY_SHARE);
+        }
+        // TryKeyInit performs the FIPS 203 encapsulation key modulus check
+        let ek = ml_kem_1024::EncapsulationKey::new_from_slice(client_share)
+            .map_err(|_| INVALID_KEY_SHARE)?;
+        let (ct, ss) = ek.encapsulate_with_rng(&mut rng());
+        Ok((ct.to_vec(), ss.to_vec()))
+    }
+}
+
+impl SupportedKxGroup for MlKem1024Group {
+    fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, Error> {
+        let (dk, ek) = MlKem1024::generate_keypair_from_rng(&mut rng());
+        Ok(Box::new(ActiveMlKem1024 {
+            pub_key: ek.to_bytes().to_vec(),
+            dk,
+        }))
+    }
+
+    fn start_and_complete(&self, client_share: &[u8]) -> Result<CompletedKeyExchange, Error> {
+        let (ct, ss) = Self::encapsulate(client_share)?;
+        Ok(CompletedKeyExchange {
+            group: self.name(),
+            pub_key: ct,
+            secret: SharedSecret::from(ss),
+        })
+    }
+
+    fn ffdhe_group(&self) -> Option<FfdheGroup<'static>> {
+        None
+    }
+
+    fn name(&self) -> NamedGroup {
+        NamedGroup::MLKEM1024
+    }
+
+    fn usable_for_version(&self, version: ProtocolVersion) -> bool {
+        version == ProtocolVersion::TLSv1_3
+    }
+}
+
+struct ActiveMlKem1024 {
+    dk: ml_kem_1024::DecapsulationKey,
+    pub_key: Vec<u8>,
+}
+
+impl ActiveMlKem1024 {
+    fn decapsulate(&self, ciphertext: &[u8]) -> Result<Vec<u8>, Error> {
+        if ciphertext.len() != MLKEM1024_CIPHERTEXT_LEN {
+            return Err(INVALID_KEY_SHARE);
+        }
+        let ss = self
+            .dk
+            .decapsulate_slice(ciphertext)
+            .map_err(|_| INVALID_KEY_SHARE)?;
+        Ok(ss.to_vec())
+    }
+}
+
+impl ActiveKeyExchange for ActiveMlKem1024 {
+    fn complete(self: Box<Self>, peer_pub_key: &[u8]) -> Result<SharedSecret, Error> {
+        Ok(SharedSecret::from(self.decapsulate(peer_pub_key)?))
+    }
+
+    fn pub_key(&self) -> &[u8] {
+        &self.pub_key
+    }
+
+    fn ffdhe_group(&self) -> Option<FfdheGroup<'static>> {
+        None
+    }
+
+    fn group(&self) -> NamedGroup {
+        NamedGroup::MLKEM1024
+    }
+}
+
+// ---------------------------------------------------------------------------
+// P-384 ECDHE (only used as the classical half of the hybrid)
+// ---------------------------------------------------------------------------
+
+struct P384 {
+    secret: p384::ecdh::EphemeralSecret,
+    pub_key: Vec<u8>,
+}
+
+impl P384 {
+    fn start() -> Result<Self, Error> {
+        use p384::elliptic_curve::Generate;
+        let secret = p384::ecdh::EphemeralSecret::try_generate_from_rng(&mut getrandom::SysRng)
+            .map_err(|_| Error::FailedToGetRandomBytes)?;
+        let pub_key = secret.public_key().to_sec1_bytes().to_vec();
+        debug_assert_eq!(pub_key.len(), SECP384R1_POINT_LEN);
+        Ok(P384 { secret, pub_key })
+    }
+
+    fn complete(&self, peer: &[u8]) -> Result<Vec<u8>, Error> {
+        // TLS 1.3 requires the uncompressed point form (RFC 8446 section 4.2.8.2)
+        if peer.len() != SECP384R1_POINT_LEN || peer[0] != 0x04 {
+            return Err(INVALID_KEY_SHARE);
+        }
+        // from_sec1_bytes rejects points not on the curve and the identity
+        let peer = p384::PublicKey::from_sec1_bytes(peer).map_err(|_| INVALID_KEY_SHARE)?;
+        let shared = self.secret.diffie_hellman(&peer);
+        Ok(shared.raw_secret_bytes().to_vec())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// SecP384r1MLKEM1024 hybrid
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+struct Secp384r1MlKem1024Group;
+
+impl SupportedKxGroup for Secp384r1MlKem1024Group {
+    fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, Error> {
+        let ecdh = P384::start()?;
+        let (dk, ek) = MlKem1024::generate_keypair_from_rng(&mut rng());
+        let mlkem = ActiveMlKem1024 {
+            pub_key: ek.to_bytes().to_vec(),
+            dk,
+        };
+        let mut pub_key = Vec::with_capacity(SECP384R1_POINT_LEN + MLKEM1024_ENCAP_KEY_LEN);
+        pub_key.extend_from_slice(&ecdh.pub_key);
+        pub_key.extend_from_slice(&mlkem.pub_key);
+        Ok(Box::new(ActiveSecp384r1MlKem1024 {
+            ecdh,
+            mlkem,
+            pub_key,
+        }))
+    }
+
+    fn start_and_complete(&self, client_share: &[u8]) -> Result<CompletedKeyExchange, Error> {
+        if client_share.len() != SECP384R1_POINT_LEN + MLKEM1024_ENCAP_KEY_LEN {
+            return Err(INVALID_KEY_SHARE);
+        }
+        let (client_ecdh, client_mlkem) = client_share.split_at(SECP384R1_POINT_LEN);
+
+        let ecdh = P384::start()?;
+        let ecdh_ss = ecdh.complete(client_ecdh)?;
+        let (ct, mlkem_ss) = MlKem1024Group::encapsulate(client_mlkem)?;
+
+        let mut pub_key = Vec::with_capacity(SECP384R1_POINT_LEN + MLKEM1024_CIPHERTEXT_LEN);
+        pub_key.extend_from_slice(&ecdh.pub_key);
+        pub_key.extend_from_slice(&ct);
+
+        Ok(CompletedKeyExchange {
+            group: self.name(),
+            pub_key,
+            secret: SharedSecret::from(concat(&ecdh_ss, &mlkem_ss)),
+        })
+    }
+
+    fn ffdhe_group(&self) -> Option<FfdheGroup<'static>> {
+        None
+    }
+
+    fn name(&self) -> NamedGroup {
+        NamedGroup::Unknown(SECP384R1MLKEM1024_CODEPOINT)
+    }
+
+    fn usable_for_version(&self, version: ProtocolVersion) -> bool {
+        version == ProtocolVersion::TLSv1_3
+    }
+}
+
+struct ActiveSecp384r1MlKem1024 {
+    ecdh: P384,
+    mlkem: ActiveMlKem1024,
+    pub_key: Vec<u8>,
+}
+
+impl ActiveKeyExchange for ActiveSecp384r1MlKem1024 {
+    fn complete(self: Box<Self>, peer_pub_key: &[u8]) -> Result<SharedSecret, Error> {
+        if peer_pub_key.len() != SECP384R1_POINT_LEN + MLKEM1024_CIPHERTEXT_LEN {
+            return Err(INVALID_KEY_SHARE);
+        }
+        let (server_ecdh, server_ct) = peer_pub_key.split_at(SECP384R1_POINT_LEN);
+        let ecdh_ss = self.ecdh.complete(server_ecdh)?;
+        let mlkem_ss = self.mlkem.decapsulate(server_ct)?;
+        Ok(SharedSecret::from(concat(&ecdh_ss, &mlkem_ss)))
+    }
+
+    fn pub_key(&self) -> &[u8] {
+        &self.pub_key
+    }
+
+    fn ffdhe_group(&self) -> Option<FfdheGroup<'static>> {
+        None
+    }
+
+    fn group(&self) -> NamedGroup {
+        NamedGroup::Unknown(SECP384R1MLKEM1024_CODEPOINT)
+    }
+}
+
+fn concat(a: &[u8], b: &[u8]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(a.len() + b.len());
+    v.extend_from_slice(a);
+    v.extend_from_slice(b);
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn roundtrip(group: &dyn SupportedKxGroup, client_len: usize, server_len: usize) {
+        let client = group.start().unwrap();
+        assert_eq!(client.pub_key().len(), client_len);
+        let server = group.start_and_complete(client.pub_key()).unwrap();
+        assert_eq!(server.pub_key.len(), server_len);
+        let client_secret = client.complete(&server.pub_key).unwrap();
+        assert_eq!(client_secret.secret_bytes(), server.secret.secret_bytes());
+    }
+
+    #[test]
+    fn mlkem1024_roundtrip() {
+        roundtrip(MLKEM1024, MLKEM1024_ENCAP_KEY_LEN, MLKEM1024_CIPHERTEXT_LEN);
+    }
+
+    #[test]
+    fn hybrid_roundtrip() {
+        roundtrip(
+            SECP384R1MLKEM1024,
+            SECP384R1_POINT_LEN + MLKEM1024_ENCAP_KEY_LEN,
+            SECP384R1_POINT_LEN + MLKEM1024_CIPHERTEXT_LEN,
+        );
+        // 48-byte ECDH secret || 32-byte ML-KEM secret
+        let c = SECP384R1MLKEM1024.start().unwrap();
+        let s = SECP384R1MLKEM1024.start_and_complete(c.pub_key()).unwrap();
+        assert_eq!(s.secret.secret_bytes().len(), 48 + 32);
+    }
+
+    #[test]
+    fn rejects_bad_shares() {
+        assert!(MLKEM1024.start_and_complete(&[0u8; 10]).is_err());
+        // An all-0xFF encapsulation key fails the FIPS 203 modulus check
+        assert!(
+            MLKEM1024
+                .start_and_complete(&[0xFFu8; MLKEM1024_ENCAP_KEY_LEN])
+                .is_err()
+        );
+        let c = SECP384R1MLKEM1024.start().unwrap();
+        let mut share = c.pub_key().to_vec();
+        share[0] = 0x02; // compressed point form is not allowed
+        assert!(SECP384R1MLKEM1024.start_and_complete(&share).is_err());
+    }
+}
