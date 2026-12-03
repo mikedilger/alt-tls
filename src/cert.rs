@@ -1,5 +1,3 @@
-use alloc::string::ToString;
-use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ops::Deref;
 
@@ -49,15 +47,15 @@ impl ServerCertVerifier for SelfSignedCertificateVerifier {
         _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
         if let Some(expected_key_bytes) = &self.expected_key_bytes {
-            let (_, cert) = x509_parser::parse_x509_certificate(end_entity.deref())
-                .map_err(|e| rustls::Error::Other(rustls::OtherError(Arc::new(e))))?;
+            let (_, cert) =
+                x509_parser::parse_x509_certificate(end_entity.deref()).map_err(|_| {
+                    rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding)
+                })?;
 
             // We don't need constant time compare, this is a public key
             if expected_key_bytes != cert.tbs_certificate.subject_pki.subject_public_key.as_ref() {
                 return Err(rustls::Error::InvalidCertificate(
-                    rustls::CertificateError::Other(rustls::OtherError(Arc::new(
-                        rustls::Error::General("Public Key Mismatch".to_string()),
-                    ))),
+                    rustls::CertificateError::ApplicationVerificationFailure,
                 ));
             }
         }

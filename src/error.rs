@@ -1,5 +1,4 @@
-use std::convert::Infallible;
-use std::error::Error as StdError;
+use core::fmt;
 
 /// Errors that can occur in alt-tls
 #[derive(Debug)]
@@ -12,8 +11,8 @@ pub enum Error {
     Random,
 }
 
-impl StdError for Error {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+impl core::error::Error for Error {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
             Error::Pkcs8(e) => Some(e),
             Error::RcGen(e) => Some(e),
@@ -23,8 +22,8 @@ impl StdError for Error {
     }
 }
 
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Pkcs8(e) => write!(f, "PKCS8: {e}"),
             Error::RcGen(e) => write!(f, "Rcgen: {e}"),
@@ -35,15 +34,10 @@ impl std::fmt::Display for Error {
     }
 }
 
+#[cfg(feature = "std")]
 impl From<Error> for std::io::Error {
     fn from(e: Error) -> std::io::Error {
         std::io::Error::other(e)
-    }
-}
-
-impl From<Infallible> for Error {
-    fn from(_: Infallible) -> Self {
-        panic!("INFALLIBLE")
     }
 }
 
