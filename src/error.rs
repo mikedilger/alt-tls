@@ -8,6 +8,8 @@ pub enum Error {
     RcGen(rcgen::Error),
     Dalek(ed25519_dalek::ed25519::Error),
     X509,
+    /// The operating system random number generator failed
+    Random,
 }
 
 impl StdError for Error {
@@ -28,6 +30,7 @@ impl std::fmt::Display for Error {
             Error::RcGen(e) => write!(f, "Rcgen: {e}"),
             Error::Dalek(e) => write!(f, "Ed25519 error: {e}"),
             Error::X509 => write!(f, "X509 certificate parsing error"),
+            Error::Random => write!(f, "random number generator failure"),
         }
     }
 }

@@ -144,12 +144,16 @@ pub static ALL_CIPHER_SUITES: &[rustls::SupportedCipherSuite] = &[
     tls13::TLS13_AES_128_GCM_SHA256,
 ];
 
+fn fill_random(bytes: &mut [u8]) -> Result<(), Error> {
+    use rand_core::TryRng;
+    getrandom::SysRng
+        .try_fill_bytes(bytes)
+        .map_err(|_| Error::Random)
+}
+
 impl rustls::crypto::SecureRandom for Provider {
     fn fill(&self, bytes: &mut [u8]) -> Result<(), rustls::crypto::GetRandomFailed> {
-        use rand_core::TryRng;
-        getrandom::SysRng
-            .try_fill_bytes(bytes)
-            .map_err(|_| rustls::crypto::GetRandomFailed)
+        fill_random(bytes).map_err(|_| rustls::crypto::GetRandomFailed)
     }
 }
 
