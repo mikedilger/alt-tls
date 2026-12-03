@@ -5,9 +5,10 @@ that already know each other's public keys. There are no certificates and no cer
 authorities: peers authenticate with [RFC 7250](https://www.rfc-editor.org/rfc/rfc7250) raw
 public keys, and a peer's identity *is* its public key.
 
-It uses modern alternates: post-quantum ML-KEM-1024 key exchange (pure, or hybrid with
-P-384), post-quantum ML-DSA-87 or Ed25519 signatures, and BLAKE3 for hashing and HMAC substitution in a non-standard
-cipher suite.
+It offers a range of strong options for consumers to choose from: post-quantum ML-KEM-1024
+key exchange (pure, or hybrid with P-384), post-quantum ML-DSA-87 signatures, classical
+Ed25519 and ECDSA (P-384, P-521) signatures, and non-standard cipher suites using BLAKE3 or
+SHA-512.
 
 ## Usage
 
@@ -44,9 +45,10 @@ cipher suites or key exchange groups.
 ## Identity Management
 
 Keys are `SigningKey` (private) and `VerifyingKey` (public), for a `SignatureAlgorithm`
-(Ed25519 or ML-DSA-87). A private key is derived from a 32-byte seed (for Ed25519, the
-RFC 8032 private key; for ML-DSA-87, the FIPS 204 seed). ML-DSA-87 public keys are 2592
-bytes (about 3.5 KB as PEM) and signatures 4627 bytes.
+(Ed25519, ML-DSA-87, ECDSA P-384/SHA-384 or ECDSA P-521/SHA-512). A private key is derived
+from a seed: for Ed25519 the 32-byte RFC 8032 private key, for ML-DSA-87 the 32-byte
+FIPS 204 seed, and for ECDSA the private scalar (48 bytes for P-384, 66 for P-521).
+ML-DSA-87 public keys are 2592 bytes (about 3.5 KB as PEM) and signatures 4627 bytes.
 
 Private keys are serialized as PKCS#8, and public keys as SubjectPublicKeyInfo (exactly what
 is sent on the wire as a raw public key); decoding detects the algorithm. ML-DSA-87 private
@@ -57,17 +59,18 @@ read.
 * `SigningKey::to_pem()` / `from_pem()`, `to_pkcs8_der()` / `from_pkcs8_der()`
 * `VerifyingKey::to_pem()` / `from_pem()`, `to_spki()` / `from_spki()`, `to_bytes()`
 
-Two binaries are provided: `generate_identity <ed25519 | ml-dsa-87>` and
-`import_identity <ed25519 | ml-dsa-87> <hex_seed>`. They print the seed and public key in
-hex, the private key as PKCS#8 PEM, and the public key as PEM.
+Two binaries are provided: `generate_identity <alg>` and `import_identity <alg> <hex_seed>`,
+where `<alg>` is `ed25519`, `ml-dsa-87`, `ecdsa-p384` or `ecdsa-p521`. They print the seed
+and public key in hex, the private key as PKCS#8 PEM, and the public key as PEM.
 
 ## TLS
 
 `provider()` supplies a rustls `CryptoProvider` with a very limited configuration:
 
 * TLS 1.3 only
-* Signature algorithms: Ed25519 and ML-DSA-87 (FIPS 204, draft-ietf-tls-mldsa). Each peer
-  signs with its own key's algorithm, and verifies either.
+* Signature algorithms: Ed25519, ML-DSA-87 (FIPS 204, draft-ietf-tls-mldsa),
+  `ecdsa_secp384r1_sha384` and `ecdsa_secp521r1_sha512`. Each peer signs with its own key's
+  algorithm, and verifies any of them.
 * Key exchange groups, in preference order (see the `kx` module):
     * `MLKEM1024`: pure ML-KEM-1024 (FIPS 203, draft-ietf-tls-mlkem)
     * `SECP384R1MLKEM1024`: hybrid P-384 ECDHE + ML-KEM-1024 (codepoint 0x11ED,

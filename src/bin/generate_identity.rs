@@ -1,6 +1,6 @@
 //! Generate a new identity and print it.
 //!
-//! Usage: `generate_identity <ed25519 | ml-dsa-87>`
+//! Usage: `generate_identity <ed25519 | ml-dsa-87 | ecdsa-p384 | ecdsa-p521>`
 
 use alt_tls::{SignatureAlgorithm, SigningKey};
 
@@ -17,12 +17,14 @@ fn main() {
     print_identity(&signing_key);
 }
 
-const ALGORITHMS: &str = "ed25519 | ml-dsa-87";
+const ALGORITHMS: &str = "ed25519 | ml-dsa-87 | ecdsa-p384 | ecdsa-p521";
 
 fn parse_algorithm(name: &str) -> Option<SignatureAlgorithm> {
     match name {
         "ed25519" => Some(SignatureAlgorithm::Ed25519),
         "ml-dsa-87" => Some(SignatureAlgorithm::MlDsa87),
+        "ecdsa-p384" => Some(SignatureAlgorithm::EcdsaP384Sha384),
+        "ecdsa-p521" => Some(SignatureAlgorithm::EcdsaP521Sha512),
         _ => None,
     }
 }

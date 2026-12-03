@@ -102,6 +102,29 @@ MCowBQYDK2VwAyEATOXHLpRvDeOfQxrjcciymz2e7JkuccU/t59wIsDy0KA=
 }
 
 #[test]
+fn test_ecdsa_seed_range() {
+    // An ECDSA seed is the private scalar: zero and values >= the curve order are invalid
+    for alg in [
+        SignatureAlgorithm::EcdsaP384Sha384,
+        SignatureAlgorithm::EcdsaP521Sha512,
+    ] {
+        let zero = vec![0u8; alg.seed_len()];
+        let too_big = vec![0xFFu8; alg.seed_len()];
+        let mut one = vec![0u8; alg.seed_len()];
+        *one.last_mut().unwrap() = 1;
+        assert!(matches!(
+            SigningKey::from_seed(alg, &zero),
+            Err(crate::Error::InvalidKey)
+        ));
+        assert!(matches!(
+            SigningKey::from_seed(alg, &too_big),
+            Err(crate::Error::InvalidKey)
+        ));
+        assert_eq!(&*SigningKey::from_seed(alg, &one).unwrap().seed(), &one);
+    }
+}
+
+#[test]
 fn test_unsupported_algorithm() {
     // A P-256 public key: a valid SubjectPublicKeyInfo, but not an algorithm we support
     let p256 = "-----BEGIN PUBLIC KEY-----
