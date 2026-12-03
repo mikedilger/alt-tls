@@ -148,7 +148,8 @@ HPKE [RFC 9180](https://www.rfc-editor.org/rfc/rfc9180.html) standardizes public
 encryption. The `hpke` module provides a rustls HPKE provider backed by hpke-rs. Build a
 suite from any combination of:
 
-* KEM: DHKEM(P-256), DHKEM(P-384), DHKEM(X25519), or post-quantum ML-KEM-1024
+* KEM: DHKEM(P-256), DHKEM(P-384), DHKEM(X25519), or post-quantum ML-KEM-768 or
+  ML-KEM-1024
 * KDF: HKDF-SHA256, HKDF-SHA384 or HKDF-SHA512
 * AEAD: AES-128-GCM, AES-256-GCM or ChaCha20-Poly1305
 

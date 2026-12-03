@@ -23,16 +23,19 @@ pub enum Kem {
     DhKemP384,
     /// DHKEM(X25519, HKDF-SHA256)
     DhKemX25519,
+    /// ML-KEM-768 (FIPS 203), per draft-ietf-hpke-pq (post-quantum)
+    MlKem768,
     /// ML-KEM-1024 (FIPS 203), per draft-ietf-hpke-pq (post-quantum)
     MlKem1024,
 }
 
 impl Kem {
     /// All supported KEMs
-    pub const ALL: [Kem; 4] = [
+    pub const ALL: [Kem; 5] = [
         Kem::DhKemP256,
         Kem::DhKemP384,
         Kem::DhKemX25519,
+        Kem::MlKem768,
         Kem::MlKem1024,
     ];
 
@@ -42,6 +45,7 @@ impl Kem {
             Kem::DhKemP384 => HpkeKemId::DHKEM_P384_HKDF_SHA384,
             Kem::DhKemX25519 => HpkeKemId::DHKEM_X25519_HKDF_SHA256,
             // rustls 0.23 does not name the ML-KEM KEMs
+            Kem::MlKem768 => HpkeKemId::Unknown(0x0041),
             Kem::MlKem1024 => HpkeKemId::Unknown(0x0042),
         }
     }
@@ -306,17 +310,22 @@ mod tests {
         assert_eq!(u16::from(suite.sym.kdf_id), 0x0003);
         assert_eq!(u16::from(suite.sym.aead_id), 0x0003);
 
-        // ML-KEM-1024 encapsulation keys are 1568 bytes
-        let (pk, _sk) = HpkeRs::new(Kem::MlKem1024, Kdf::HkdfSha384, Aead::Aes256Gcm)
-            .generate_key_pair()
-            .unwrap();
-        assert_eq!(pk.0.len(), 1568);
+        let suite = HpkeRs::new(Kem::MlKem768, Kdf::HkdfSha256, Aead::Aes128Gcm).suite();
+        assert_eq!(u16::from(suite.kem), 0x0041);
+
+        // ML-KEM encapsulation keys are 1184 (ML-KEM-768) and 1568 (ML-KEM-1024) bytes
+        for (kem, len) in [(Kem::MlKem768, 1184), (Kem::MlKem1024, 1568)] {
+            let (pk, _sk) = HpkeRs::new(kem, Kdf::HkdfSha384, Aead::Aes256Gcm)
+                .generate_key_pair()
+                .unwrap();
+            assert_eq!(pk.0.len(), len);
+        }
     }
 
     #[test]
     fn smoke_test() {
         let suites = all_suites();
-        assert_eq!(suites.len(), 36);
+        assert_eq!(suites.len(), 45);
         for suite in &suites {
             _ = format!("{suite:?}"); // HpkeRs suites should be Debug.
 
