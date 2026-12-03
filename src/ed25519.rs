@@ -84,14 +84,14 @@ impl SignatureVerificationAlgorithm for Ed25519Verifier {
         message: &[u8],
         signature: &[u8],
     ) -> Result<(), InvalidSignature> {
-        use ed25519_dalek::Verifier;
-
         let public_key = public_key.try_into().map_err(|_| InvalidSignature)?;
         let signature =
             ed25519_dalek::Signature::from_slice(signature).map_err(|_| InvalidSignature)?;
+        // Strict verification rejects small-order public keys and signature `R` values,
+        // under which signatures can be forged without any private key
         ed25519_dalek::VerifyingKey::from_bytes(public_key)
             .map_err(|_| InvalidSignature)?
-            .verify(message, &signature)
+            .verify_strict(message, &signature)
             .map_err(|_| InvalidSignature)
     }
 }

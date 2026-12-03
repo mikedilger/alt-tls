@@ -340,9 +340,15 @@ impl VerifyingKey {
     pub fn from_spki(spki: &[u8]) -> Result<VerifyingKey, Error> {
         let info = SubjectPublicKeyInfoRef::try_from(spki)?;
         match info.algorithm.oid {
-            ED25519_OID => Ok(VerifyingKey::Ed25519(
-                ed25519_dalek::VerifyingKey::from_public_key_der(spki)?,
-            )),
+            ED25519_OID => {
+                let key = ed25519_dalek::VerifyingKey::from_public_key_der(spki)?;
+                // A small-order key is nobody's identity: anyone can forge signatures
+                // under it
+                if key.is_weak() {
+                    return Err(Error::InvalidKey);
+                }
+                Ok(VerifyingKey::Ed25519(key))
+            }
             MLDSA87_OID => Ok(VerifyingKey::MlDsa87(Box::new(
                 MlDsa87VerifyingKey::from_public_key_der(spki)?,
             ))),

@@ -125,6 +125,46 @@ fn test_ecdsa_seed_range() {
 }
 
 #[test]
+fn test_ed25519_rejects_small_order_keys() {
+    use rustls::pki_types::SignatureVerificationAlgorithm;
+
+    // The identity point is a small-order public key, and (R = identity, s = 0) is a
+    // "signature" under it for any message, made without any private key
+    let mut weak_key = [0u8; 32];
+    weak_key[0] = 1;
+    let mut forged = [0u8; 64];
+    forged[0] = 1;
+    assert!(
+        crate::Ed25519Verifier
+            .verify_signature(&weak_key, b"any message", &forged)
+            .is_err()
+    );
+
+    // Such a key is not accepted as a peer identity either
+    let mut spki = vec![
+        0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+    ];
+    spki.extend_from_slice(&weak_key);
+    assert!(matches!(
+        VerifyingKey::from_spki(&spki),
+        Err(crate::Error::InvalidKey)
+    ));
+
+    // A real key still verifies
+    let key = generate_signing_key();
+    let signer = key
+        .signer()
+        .choose_scheme(&[rustls::SignatureScheme::ED25519])
+        .unwrap();
+    let sig = signer.sign(b"hello").unwrap();
+    let public = key.verifying_key().to_bytes();
+    crate::Ed25519Verifier
+        .verify_signature(&public, b"hello", &sig)
+        .unwrap();
+    assert!(VerifyingKey::from_spki(key.verifying_key().to_spki().as_ref()).is_ok());
+}
+
+#[test]
 fn test_unsupported_algorithm() {
     // A P-256 public key: a valid SubjectPublicKeyInfo, but not an algorithm we support
     let p256 = "-----BEGIN PUBLIC KEY-----
