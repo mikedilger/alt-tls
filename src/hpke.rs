@@ -27,16 +27,20 @@ pub enum Kem {
     MlKem768,
     /// ML-KEM-1024 (FIPS 203), per draft-ietf-hpke-pq (post-quantum)
     MlKem1024,
+    /// X-Wing: hybrid ML-KEM-768 + X25519, per draft-connolly-cfrg-xwing-kem-06
+    /// (registered as MLKEM768-X25519 in draft-ietf-hpke-pq) (post-quantum)
+    XWing,
 }
 
 impl Kem {
     /// All supported KEMs
-    pub const ALL: [Kem; 5] = [
+    pub const ALL: [Kem; 6] = [
         Kem::DhKemP256,
         Kem::DhKemP384,
         Kem::DhKemX25519,
         Kem::MlKem768,
         Kem::MlKem1024,
+        Kem::XWing,
     ];
 
     const fn id(self) -> HpkeKemId {
@@ -47,6 +51,7 @@ impl Kem {
             // rustls 0.23 does not name the ML-KEM KEMs
             Kem::MlKem768 => HpkeKemId::Unknown(0x0041),
             Kem::MlKem1024 => HpkeKemId::Unknown(0x0042),
+            Kem::XWing => HpkeKemId::Unknown(0x647A),
         }
     }
 }
@@ -313,8 +318,16 @@ mod tests {
         let suite = HpkeRs::new(Kem::MlKem768, Kdf::HkdfSha256, Aead::Aes128Gcm).suite();
         assert_eq!(u16::from(suite.kem), 0x0041);
 
-        // ML-KEM encapsulation keys are 1184 (ML-KEM-768) and 1568 (ML-KEM-1024) bytes
-        for (kem, len) in [(Kem::MlKem768, 1184), (Kem::MlKem1024, 1568)] {
+        let suite = HpkeRs::new(Kem::XWing, Kdf::HkdfSha256, Aead::Aes128Gcm).suite();
+        assert_eq!(u16::from(suite.kem), 0x647A);
+
+        // Encapsulation keys are 1184 (ML-KEM-768), 1568 (ML-KEM-1024) and
+        // 1216 (X-Wing: ML-KEM-768 || X25519) bytes
+        for (kem, len) in [
+            (Kem::MlKem768, 1184),
+            (Kem::MlKem1024, 1568),
+            (Kem::XWing, 1216),
+        ] {
             let (pk, _sk) = HpkeRs::new(kem, Kdf::HkdfSha384, Aead::Aes256Gcm)
                 .generate_key_pair()
                 .unwrap();
@@ -325,7 +338,7 @@ mod tests {
     #[test]
     fn smoke_test() {
         let suites = all_suites();
-        assert_eq!(suites.len(), 45);
+        assert_eq!(suites.len(), 54);
         for suite in &suites {
             _ = format!("{suite:?}"); // HpkeRs suites should be Debug.
 
