@@ -64,6 +64,8 @@ public key as PEM.
     * `MLKEM1024`: pure ML-KEM-1024 (FIPS 203, draft-ietf-tls-mlkem)
     * `SECP384R1MLKEM1024`: hybrid P-384 ECDHE + ML-KEM-1024 (codepoint 0x11ED,
       draft-ietf-tls-ecdhe-mlkem)
+    * `SECP521R1`: P-521 ECDHE (classical, not post-quantum)
+    * `SECP384R1`: P-384 ECDHE (classical, not post-quantum)
     * `X25519` (classical, not post-quantum)
 * Cipher suites, in preference order:
     * `TLS13_CHACHA20_POLY1305_BLAKE3` (non-standard; only interoperates with alt-tls)
@@ -87,7 +89,8 @@ $ cargo run --example client
 ```
 
 They also interoperate with OpenSSL 3.2+, or 3.5+ for the ML-KEM groups (tested with 4.1).
-As a client (choose a group with `-groups MLKEM1024`, `SecP384r1MLKEM1024` or `X25519`):
+As a client (choose a group with `-groups MLKEM1024`, `SecP384r1MLKEM1024`, `P-521`, `P-384`
+or `X25519`):
 
 ```
 $ openssl s_client -connect '[::1]:4433' -tls1_3 -groups MLKEM1024 \
@@ -128,7 +131,7 @@ hmac: [RustCrypto/MACs](https://github.com/RustCrypto/MACs)
 
 ed25519 and x25519: [curve25519-dalek](https://github.com/dalek-cryptography/curve25519-dalek)
 
-ml-kem, p384: [RustCrypto/KEMs](https://github.com/RustCrypto/KEMs), [RustCrypto/elliptic-curves](https://github.com/RustCrypto/elliptic-curves)
+ml-kem, p384, p521: [RustCrypto/KEMs](https://github.com/RustCrypto/KEMs), [RustCrypto/elliptic-curves](https://github.com/RustCrypto/elliptic-curves)
 
 HPKE: [hpke-rs](https://crates.io/crates/hpke-rs) with its RustCrypto backend
 

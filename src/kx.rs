@@ -2,6 +2,7 @@
 //!
 //! * [`MLKEM1024`]: pure ML-KEM-1024 (FIPS 203), per draft-ietf-tls-mlkem
 //! * [`SECP384R1MLKEM1024`]: hybrid P-384 ECDHE + ML-KEM-1024, per draft-ietf-tls-ecdhe-mlkem
+//! * [`SECP521R1`], [`SECP384R1`]: classical NIST curve ECDHE (not post-quantum)
 //! * [`X25519`]: classical X25519 ECDHE (not post-quantum)
 //!
 //! ML-KEM is a KEM rather than a Diffie-Hellman function, so the client sends an
@@ -29,8 +30,10 @@ const INVALID_KEY_SHARE: Error = Error::PeerMisbehaved(PeerMisbehaved::InvalidKe
 
 pub use crate::x25519::X25519;
 
-/// Key exchange groups offered by default, most preferred first.
-pub static ALL_KX_GROUPS: &[&dyn SupportedKxGroup] = &[MLKEM1024, SECP384R1MLKEM1024, X25519];
+/// Key exchange groups offered by default, most preferred first: post-quantum first,
+/// then classical groups strongest first.
+pub static ALL_KX_GROUPS: &[&dyn SupportedKxGroup] =
+    &[MLKEM1024, SECP384R1MLKEM1024, SECP521R1, SECP384R1, X25519];
 
 /// Pure ML-KEM-1024 (NIST security category 5; CNSA 2.0).
 pub static MLKEM1024: &dyn SupportedKxGroup = &MlKem1024Group;
@@ -40,6 +43,12 @@ pub static MLKEM1024: &dyn SupportedKxGroup = &MlKem1024Group;
 /// Per draft-ietf-tls-ecdhe-mlkem the classical (ECDHE) component comes first in both
 /// the key shares and the concatenated shared secret.
 pub static SECP384R1MLKEM1024: &dyn SupportedKxGroup = &Secp384r1MlKem1024Group;
+
+/// Classical P-384 ECDHE (secp384r1; not post-quantum).
+pub static SECP384R1: &dyn SupportedKxGroup = &EcdhGroup::<P384>(core::marker::PhantomData);
+
+/// Classical P-521 ECDHE (secp521r1; not post-quantum).
+pub static SECP521R1: &dyn SupportedKxGroup = &EcdhGroup::<P521>(core::marker::PhantomData);
 
 fn rng() -> rand_core::UnwrapErr<getrandom::SysRng> {
     rand_core::UnwrapErr(getrandom::SysRng)
@@ -135,33 +144,108 @@ impl ActiveKeyExchange for ActiveMlKem1024 {
 }
 
 // ---------------------------------------------------------------------------
-// P-384 ECDHE (only used as the classical half of the hybrid)
+// NIST curve ECDHE: P-384 and P-521 (P-384 is also the classical half of the hybrid)
 // ---------------------------------------------------------------------------
 
-struct P384 {
-    secret: p384::ecdh::EphemeralSecret,
-    pub_key: Vec<u8>,
+/// An ephemeral ECDHE key pair on a NIST curve
+trait EcdhCurve: Sized + Send + Sync + 'static {
+    const GROUP: NamedGroup;
+    /// Uncompressed SEC1 point length: 0x04 || X || Y
+    const POINT_LEN: usize;
+
+    fn start() -> Result<Self, Error>;
+    fn pub_key(&self) -> &[u8];
+    /// The shared secret: the x-coordinate of the shared point (RFC 8446 section 7.4.2)
+    fn complete(&self, peer: &[u8]) -> Result<Vec<u8>, Error>;
 }
 
-impl P384 {
-    fn start() -> Result<Self, Error> {
-        use p384::elliptic_curve::Generate;
-        let secret = p384::ecdh::EphemeralSecret::try_generate_from_rng(&mut getrandom::SysRng)
-            .map_err(|_| Error::FailedToGetRandomBytes)?;
-        let pub_key = secret.public_key().to_sec1_bytes().to_vec();
-        debug_assert_eq!(pub_key.len(), SECP384R1_POINT_LEN);
-        Ok(P384 { secret, pub_key })
+macro_rules! ecdh_curve {
+    ($name:ident, $krate:ident, $group:expr, $point_len:expr) => {
+        struct $name {
+            secret: $krate::ecdh::EphemeralSecret,
+            pub_key: Vec<u8>,
+        }
+
+        impl EcdhCurve for $name {
+            const GROUP: NamedGroup = $group;
+            const POINT_LEN: usize = $point_len;
+
+            fn start() -> Result<Self, Error> {
+                use $krate::elliptic_curve::Generate;
+                let secret =
+                    $krate::ecdh::EphemeralSecret::try_generate_from_rng(&mut getrandom::SysRng)
+                        .map_err(|_| Error::FailedToGetRandomBytes)?;
+                let pub_key = secret.public_key().to_sec1_bytes().to_vec();
+                debug_assert_eq!(pub_key.len(), Self::POINT_LEN);
+                Ok($name { secret, pub_key })
+            }
+
+            fn pub_key(&self) -> &[u8] {
+                &self.pub_key
+            }
+
+            fn complete(&self, peer: &[u8]) -> Result<Vec<u8>, Error> {
+                // TLS 1.3 requires the uncompressed point form (RFC 8446 section 4.2.8.2)
+                if peer.len() != Self::POINT_LEN || peer[0] != 0x04 {
+                    return Err(INVALID_KEY_SHARE);
+                }
+                // from_sec1_bytes rejects points not on the curve and the identity
+                let peer =
+                    $krate::PublicKey::from_sec1_bytes(peer).map_err(|_| INVALID_KEY_SHARE)?;
+                let shared = self.secret.diffie_hellman(&peer);
+                Ok(shared.raw_secret_bytes().to_vec())
+            }
+        }
+    };
+}
+
+ecdh_curve!(P384, p384, NamedGroup::secp384r1, SECP384R1_POINT_LEN);
+ecdh_curve!(P521, p521, NamedGroup::secp521r1, 133);
+
+/// A key exchange group for plain ECDHE on curve `C`
+struct EcdhGroup<C>(core::marker::PhantomData<C>);
+
+impl<C> core::fmt::Debug for EcdhGroup<C> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("EcdhGroup").finish_non_exhaustive()
+    }
+}
+
+impl<C: EcdhCurve> SupportedKxGroup for EcdhGroup<C> {
+    fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, Error> {
+        Ok(Box::new(ActiveEcdh(C::start()?)))
     }
 
-    fn complete(&self, peer: &[u8]) -> Result<Vec<u8>, Error> {
-        // TLS 1.3 requires the uncompressed point form (RFC 8446 section 4.2.8.2)
-        if peer.len() != SECP384R1_POINT_LEN || peer[0] != 0x04 {
-            return Err(INVALID_KEY_SHARE);
-        }
-        // from_sec1_bytes rejects points not on the curve and the identity
-        let peer = p384::PublicKey::from_sec1_bytes(peer).map_err(|_| INVALID_KEY_SHARE)?;
-        let shared = self.secret.diffie_hellman(&peer);
-        Ok(shared.raw_secret_bytes().to_vec())
+    fn ffdhe_group(&self) -> Option<FfdheGroup<'static>> {
+        None
+    }
+
+    fn name(&self) -> NamedGroup {
+        C::GROUP
+    }
+
+    fn usable_for_version(&self, version: ProtocolVersion) -> bool {
+        version == ProtocolVersion::TLSv1_3
+    }
+}
+
+struct ActiveEcdh<C>(C);
+
+impl<C: EcdhCurve> ActiveKeyExchange for ActiveEcdh<C> {
+    fn complete(self: Box<Self>, peer_pub_key: &[u8]) -> Result<SharedSecret, Error> {
+        Ok(SharedSecret::from(self.0.complete(peer_pub_key)?))
+    }
+
+    fn pub_key(&self) -> &[u8] {
+        self.0.pub_key()
+    }
+
+    fn ffdhe_group(&self) -> Option<FfdheGroup<'static>> {
+        None
+    }
+
+    fn group(&self) -> NamedGroup {
+        C::GROUP
     }
 }
 
@@ -290,6 +374,39 @@ mod tests {
         let c = SECP384R1MLKEM1024.start().unwrap();
         let s = SECP384R1MLKEM1024.start_and_complete(c.pub_key()).unwrap();
         assert_eq!(s.secret.secret_bytes().len(), 48 + 32);
+    }
+
+    #[test]
+    fn nist_ecdhe_roundtrip() {
+        // Shares are uncompressed points; secrets are the x-coordinate
+        for (group, point_len, secret_len) in [(SECP384R1, 97, 48), (SECP521R1, 133, 66)] {
+            roundtrip(group, point_len, point_len);
+            let c = group.start().unwrap();
+            let s = group.start_and_complete(c.pub_key()).unwrap();
+            assert_eq!(s.secret.secret_bytes().len(), secret_len);
+        }
+    }
+
+    #[test]
+    fn nist_ecdhe_rejects_bad_shares() {
+        for group in [SECP384R1, SECP521R1] {
+            let c = group.start().unwrap();
+            let good = c.pub_key().to_vec();
+
+            // Wrong length
+            assert!(group.start_and_complete(&good[1..]).is_err());
+
+            // Compressed point form is not allowed
+            let mut share = good.clone();
+            share[0] = 0x02;
+            assert!(group.start_and_complete(&share).is_err());
+
+            // Not on the curve
+            let mut share = good.clone();
+            let last = share.len() - 1;
+            share[last] ^= 0x01;
+            assert!(group.start_and_complete(&share).is_err());
+        }
     }
 
     #[test]
