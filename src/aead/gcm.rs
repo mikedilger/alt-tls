@@ -1,5 +1,5 @@
 use super::{DecryptBufferAdapter, EncryptBufferAdapter};
-use aead::AeadInPlace;
+use aead::AeadInOut;
 use alloc::boxed::Box;
 use crypto_common::{KeyInit, KeySizeUser};
 use paste::paste;

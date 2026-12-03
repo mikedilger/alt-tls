@@ -14,25 +14,25 @@ default = ["std"]
 std = [ "rustls/std", "blake3/std", "hpke-rs/std", "hpke-rs-crypto/std" ]
 
 [dependencies]
-aead = { version = "0.5", default-features = false }
-aes-gcm = { version = "0.10", default-features = false, features = [ "aes", "alloc" ] }
+aead = { version = "0.6", default-features = false }
+aes-gcm = { version = "0.11", default-features = false, features = [ "aes", "alloc" ] }
 blake3 = { version = "1.8", default-features = false }
-chacha20 = "0.9"
-chacha20poly1305 = { version = "0.10", default-features = false, features = [ "alloc" ] }
-crypto-common = { version = "0.1", default-features = false }
+chacha20 = "0.10"
+chacha20poly1305 = { version = "0.11", default-features = false, features = [ "alloc" ] }
+crypto-common = { version = "0.2", default-features = false }
 ed25519-dalek = { version = "3", default-features = false, features = [ "pkcs8", "pem", "rand_core", "zeroize", "fast" ] }
 getrandom = { version = "0.4", features = [ "sys_rng" ] }
 hex = "0.4"
-hmac = "0.12"
-hpke-rs = "0.2"
-hpke-rs-crypto = "0.2"
-hpke-rs-rust-crypto = "0.2"
+hmac = "0.13"
+hpke-rs = "0.8"
+hpke-rs-crypto = "0.8"
+hpke-rs-rust-crypto = "0.8"
 paste = { version = "1.0", default-features = false }
 pkcs8 = "0.11"
 rand_core = "0.10"
 rcgen = "0.14"
 rustls = { version = "0.23", default-features = false, features = [ "logging" ] }
-sha2 = { version = "0.10", default-features = false }
+sha2 = { version = "0.11", default-features = false }
 x25519-dalek = "3"
 x509-parser = "0.18"
 

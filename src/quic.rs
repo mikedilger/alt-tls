@@ -81,26 +81,29 @@ impl PacketKey for QuicPacketKey {
         let nonce = Nonce::new(&self.iv, packet_number);
         match self.algorithm {
             QuicAlgorithm::ChaCha => {
-                use chacha20poly1305::{AeadInPlace, ChaCha20Poly1305, KeyInit};
-                let c = ChaCha20Poly1305::new(self.key.as_ref().into());
+                use chacha20poly1305::{AeadInOut, ChaCha20Poly1305, KeyInit};
+                let c = ChaCha20Poly1305::new_from_slice(self.key.as_ref())
+                    .map_err(|_| Error::EncryptError)?;
                 let ctag = c
-                    .encrypt_in_place_detached(&(nonce.0.into()), header_aad, payload)
+                    .encrypt_inout_detached(&(nonce.0.into()), header_aad, payload.into())
                     .map_err(|_| Error::EncryptError)?;
                 Ok(Tag::from(ctag.as_slice()))
             }
             QuicAlgorithm::Aes128 => {
-                use aes_gcm::{AeadInPlace, Aes128Gcm, KeyInit};
-                let c = Aes128Gcm::new(self.key.as_ref().into());
+                use aes_gcm::{AeadInOut, Aes128Gcm, KeyInit};
+                let c = Aes128Gcm::new_from_slice(self.key.as_ref())
+                    .map_err(|_| Error::EncryptError)?;
                 let ctag = c
-                    .encrypt_in_place_detached(&(nonce.0.into()), header_aad, payload)
+                    .encrypt_inout_detached(&(nonce.0.into()), header_aad, payload.into())
                     .map_err(|_| Error::EncryptError)?;
                 Ok(Tag::from(ctag.as_slice()))
             }
             QuicAlgorithm::Aes256 => {
-                use aes_gcm::{AeadInPlace, Aes256Gcm, KeyInit};
-                let c = Aes256Gcm::new(self.key.as_ref().into());
+                use aes_gcm::{AeadInOut, Aes256Gcm, KeyInit};
+                let c = Aes256Gcm::new_from_slice(self.key.as_ref())
+                    .map_err(|_| Error::EncryptError)?;
                 let ctag = c
-                    .encrypt_in_place_detached(&(nonce.0.into()), header_aad, payload)
+                    .encrypt_inout_detached(&(nonce.0.into()), header_aad, payload.into())
                     .map_err(|_| Error::EncryptError)?;
                 Ok(Tag::from(ctag.as_slice()))
             }
@@ -126,45 +129,48 @@ impl PacketKey for QuicPacketKey {
         match self.algorithm {
             QuicAlgorithm::ChaCha => {
                 use chacha20poly1305::Tag as CTag;
-                use chacha20poly1305::{AeadInPlace, ChaCha20Poly1305, KeyInit};
-                let c = ChaCha20Poly1305::new(self.key.as_ref().into());
+                use chacha20poly1305::{AeadInOut, ChaCha20Poly1305, KeyInit};
+                let c = ChaCha20Poly1305::new_from_slice(self.key.as_ref())
+                    .map_err(|_| Error::DecryptError)?;
                 let tag = Tag::from(&payload[plain_len..plain_len + 16]);
-                let ctag = CTag::from_slice(tag.as_ref());
-                c.decrypt_in_place_detached(
+                let ctag = CTag::try_from(tag.as_ref()).map_err(|_| Error::DecryptError)?;
+                c.decrypt_inout_detached(
                     &(nonce.0.into()),
                     header_aad,
-                    &mut payload[..plain_len],
-                    ctag,
+                    (&mut payload[..plain_len]).into(),
+                    &ctag,
                 )
                 .map_err(|_| Error::DecryptError)?;
                 Ok(&payload[..plain_len])
             }
             QuicAlgorithm::Aes128 => {
                 use aes_gcm::Tag as CTag;
-                use aes_gcm::{AeadInPlace, Aes128Gcm, KeyInit};
-                let c = Aes128Gcm::new(self.key.as_ref().into());
+                use aes_gcm::{AeadInOut, Aes128Gcm, KeyInit};
+                let c = Aes128Gcm::new_from_slice(self.key.as_ref())
+                    .map_err(|_| Error::DecryptError)?;
                 let tag = Tag::from(&payload[plain_len..plain_len + 16]);
-                let ctag = CTag::from_slice(tag.as_ref());
-                c.decrypt_in_place_detached(
+                let ctag = CTag::try_from(tag.as_ref()).map_err(|_| Error::DecryptError)?;
+                c.decrypt_inout_detached(
                     &(nonce.0.into()),
                     header_aad,
-                    &mut payload[..plain_len],
-                    ctag,
+                    (&mut payload[..plain_len]).into(),
+                    &ctag,
                 )
                 .map_err(|_| Error::DecryptError)?;
                 Ok(&payload[..plain_len])
             }
             QuicAlgorithm::Aes256 => {
                 use aes_gcm::Tag as CTag;
-                use aes_gcm::{AeadInPlace, Aes256Gcm, KeyInit};
-                let c = Aes256Gcm::new(self.key.as_ref().into());
+                use aes_gcm::{AeadInOut, Aes256Gcm, KeyInit};
+                let c = Aes256Gcm::new_from_slice(self.key.as_ref())
+                    .map_err(|_| Error::DecryptError)?;
                 let tag = Tag::from(&payload[plain_len..plain_len + 16]);
-                let ctag = CTag::from_slice(tag.as_ref());
-                c.decrypt_in_place_detached(
+                let ctag = CTag::try_from(tag.as_ref()).map_err(|_| Error::DecryptError)?;
+                c.decrypt_inout_detached(
                     &(nonce.0.into()),
                     header_aad,
-                    &mut payload[..plain_len],
-                    ctag,
+                    (&mut payload[..plain_len]).into(),
+                    &ctag,
                 )
                 .map_err(|_| Error::DecryptError)?;
                 Ok(&payload[..plain_len])
@@ -244,16 +250,18 @@ impl QuicHeaderKey {
             QuicAlgorithm::Aes128 => {
                 // Just do AES-ECB and take the first 5 bytes
                 use aes_gcm::aes::Aes128;
-                use aes_gcm::aes::cipher::{BlockEncrypt, KeyInit};
-                let c = Aes128::new(self.key.as_ref().into());
+                use aes_gcm::aes::cipher::{BlockCipherEncrypt, KeyInit};
+                let c = Aes128::new_from_slice(self.key.as_ref())
+                    .map_err(|_| Error::General("bad key length".into()))?;
                 let mut sample: [u8; 16] = sample.try_into().unwrap();
                 c.encrypt_block((&mut sample).into());
                 out.copy_from_slice(&sample[..5]);
             }
             QuicAlgorithm::Aes256 => {
                 use aes_gcm::aes::Aes256;
-                use aes_gcm::aes::cipher::{BlockEncrypt, KeyInit};
-                let c = Aes256::new(self.key.as_ref().into());
+                use aes_gcm::aes::cipher::{BlockCipherEncrypt, KeyInit};
+                let c = Aes256::new_from_slice(self.key.as_ref())
+                    .map_err(|_| Error::General("bad key length".into()))?;
                 let mut sample: [u8; 16] = sample.try_into().unwrap();
                 c.encrypt_block((&mut sample).into());
                 out.copy_from_slice(&sample[..5]);

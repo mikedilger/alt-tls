@@ -1,6 +1,6 @@
 use crate::hash::Algorithm as HashAlgorithm;
 use alloc::boxed::Box;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use rustls::crypto as rc;
 use sha2::Digest;
 

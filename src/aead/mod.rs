@@ -45,7 +45,7 @@ impl AsMut<[u8]> for DecryptBufferAdapter<'_, '_> {
 
 impl Buffer for DecryptBufferAdapter<'_, '_> {
     fn extend_from_slice(&mut self, _: &[u8]) -> aead::Result<()> {
-        unreachable!("not used by `AeadInPlace::decrypt_in_place`")
+        unreachable!("not used by `AeadInOut::decrypt_in_place`")
     }
 
     fn truncate(&mut self, len: usize) {
