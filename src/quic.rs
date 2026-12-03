@@ -362,7 +362,7 @@ mod tests {
 
         // Encrypt the packet
         let tag = packet_key
-            .encrypt_in_place(rfc_pn, &*rfc_unprotected_header, &mut payload)
+            .encrypt_in_place(rfc_pn, &rfc_unprotected_header, &mut payload)
             .unwrap();
 
         // Test packet encryption
@@ -419,7 +419,7 @@ mod tests {
 
         // Decrypt packet
         packet_key
-            .decrypt_in_place(rfc_pn, &*rfc_unprotected_header, &mut payload)
+            .decrypt_in_place(rfc_pn, &rfc_unprotected_header, &mut payload)
             .unwrap();
 
         // Test packet decryption
