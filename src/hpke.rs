@@ -16,7 +16,8 @@ use rustls::{Error, OtherError};
 
 /// All supported HPKE suites.
 ///
-/// Note: hpke-rs w/ rust-crypto does not support P-384 and P-521 DH KEMs.
+/// Note: hpke-rs w/ rust-crypto supports the P-384 DH KEM (not yet offered here),
+/// but not the P-521 DH KEM.
 pub static ALL_SUPPORTED_SUITES: &[&dyn Hpke] = &[
     DHKEM_P256_HKDF_SHA256_AES_128,
     DHKEM_P256_HKDF_SHA256_AES_256,

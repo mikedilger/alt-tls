@@ -1,3 +1,39 @@
+//! TLS 1.3 for [rustls] between endpoints that already know each other's public keys.
+//!
+//! There are no certificates and no certificate authorities: peers authenticate with
+//! [RFC 7250] raw public keys, and a peer's identity *is* its public key.
+//!
+//! * Authentication: Ed25519 raw public keys
+//! * Key exchange: X25519
+//! * Cipher suites, in preference order: `TLS13_CHACHA20_POLY1305_BLAKE3` (non-standard),
+//!   `TLS13_CHACHA20_POLY1305_SHA256`, `TLS13_AES_256_GCM_SHA384`, `TLS13_AES_128_GCM_SHA256`
+//!
+//! See [`server_config`] and [`client_config`] for the quickest way to get going:
+//!
+//! ```
+//! use alt_tls::RawPublicKeyVerifier;
+//!
+//! // Each side has an identity
+//! let server_key = alt_tls::generate_signing_key()?;
+//! let client_key = alt_tls::generate_signing_key()?;
+//!
+//! // The server accepts only this client (client auth becomes mandatory)
+//! let server_config = alt_tls::server_config(
+//!     &server_key,
+//!     RawPublicKeyVerifier::only([client_key.verifying_key()]),
+//! )?;
+//!
+//! // The client accepts only this server
+//! let client_config = alt_tls::client_config(
+//!     Some(&client_key),
+//!     RawPublicKeyVerifier::only([server_key.verifying_key()]),
+//! )?;
+//! # Ok::<(), alt_tls::Error>(())
+//! ```
+//!
+//! [rustls]: https://crates.io/crates/rustls
+//! [RFC 7250]: https://www.rfc-editor.org/rfc/rfc7250
+
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;

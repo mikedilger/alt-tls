@@ -1,56 +1,132 @@
 # alt-tls
 
-This crate provides TLS configurations usable by [rustls](https://crates.io/crates/rustls)
-that support the modern ed25519 signature scheme and x25519 key exchange, and also blake3
-for hashing and HMAC substitution.
+This crate provides TLS 1.3 for [rustls](https://crates.io/crates/rustls) between endpoints
+that already know each other's public keys. There are no certificates and no certificate
+authorities: peers authenticate with [RFC 7250](https://www.rfc-editor.org/rfc/rfc7250) raw
+public keys, and a peer's identity *is* its public key.
+
+It uses modern alternates: Ed25519 signatures, X25519 key exchange, and BLAKE3 for hashing
+and HMAC substitution in a non-standard cipher suite.
+
+## Usage
+
+```rust
+use alt_tls::RawPublicKeyVerifier;
+
+// Each side has an identity
+let server_key = alt_tls::generate_signing_key()?;
+let client_key = alt_tls::generate_signing_key()?;
+
+// The server accepts only this client (client auth becomes mandatory)
+let server_config = alt_tls::server_config(
+    &server_key,
+    RawPublicKeyVerifier::only([client_key.verifying_key()]),
+)?;
+
+// The client accepts only this server
+let client_config = alt_tls::client_config(
+    Some(&client_key),
+    RawPublicKeyVerifier::only([server_key.verifying_key()]),
+)?;
+```
+
+Use `RawPublicKeyVerifier::any()` to accept any peer key that proves possession of its
+private key (for a server, this makes client authentication optional), then call
+`alt_tls::peer_public_key(&conn)` after the handshake to see who connected. A client with
+no identity of its own passes `None` to `client_config()`.
+
+The server name passed to `rustls::ClientConnection::new` is not used for authentication.
+
+Use `configured_provider()` and the `*_with_provider` config functions to restrict the
+cipher suites.
 
 ## Identity Management
 
-Two binaries are provided: `generate_ed25519_identity` and `import_ed25519_identity`
-which generate (or import from hex) ed25519 secret signing key identities, and outputs
-the key in hex and in PEM, along with the public key in hex and as SubjectPublicKeyInfo PEM.
-The same conversions are available in the library: `generate_signing_key()`,
-`signing_key_from_seed()`, `signing_key_to_pem()` / `signing_key_from_pem()`, and
-`public_key_to_pem()` / `public_key_from_pem()`.
+Keys are Ed25519. A private key is a 32-byte seed. Private keys are serialized as PKCS#8,
+and public keys as SubjectPublicKeyInfo (exactly what is sent on the wire as a raw public
+key). The library provides `generate_signing_key()`, `signing_key_from_seed()` /
+`signing_key_seed()`, `signing_key_to_pem()` / `signing_key_from_pem()`,
+`signing_key_to_der()`, `public_key_to_pem()` / `public_key_from_pem()`, and
+`public_key_spki()` / `public_key_from_spki()`.
 
-There are no certificates. Peers authenticate with RFC 7250 raw public keys: a peer's
-identity *is* its public key. Use `RawPublicKeyVerifier::only([keys])` to accept only
-known peers, or `RawPublicKeyVerifier::any()` to accept any peer that proves possession
-of its key. `server_config()` and `client_config()` build ready-to-use rustls configs
-from your signing key and a verifier, and `peer_public_key()` tells you who you are
-talking to after the handshake.
+Two binaries are provided: `generate_ed25519_identity` and `import_ed25519_identity` (from a
+hex seed). They print the seed and public key in hex, the private key as PKCS#8 PEM, and the
+public key as PEM.
 
 ## TLS
 
-We provide a TLS provider by calling `provider()` which internally provides and
-supports a very limited TLS configuration:
+`provider()` supplies a rustls `CryptoProvider` with a very limited configuration:
 
 * TLS 1.3 only
-* Signature algorithm is ed25519 only
-* AEAD is chacha20-poly1305 only
-* Hash is SHA256 or Blake3 only
-* HMAC is SHA256 or Blake3 (directly using blake3 keyed hash, not HMAC construction)
+* Signature algorithm: Ed25519 only
+* Key exchange: X25519 only
+* Cipher suites, in preference order:
+    * `TLS13_CHACHA20_POLY1305_BLAKE3` (non-standard; only interoperates with alt-tls)
+    * `TLS13_CHACHA20_POLY1305_SHA256`
+    * `TLS13_AES_256_GCM_SHA384`
+    * `TLS13_AES_128_GCM_SHA256`
 
-You can run the `example/server.rs` and `example/client.rs` and they will talk to
-each other over TLS using our provider.
+The BLAKE3 suite uses BLAKE3 as the hash, and BLAKE3's keyed hash directly in place of the
+HMAC construction.
+
+## Examples
+
+`examples/server.rs` and `examples/client.rs` talk to each other with mutual
+authentication. The client pins the server's public key from
+`examples/server_public_key.pem`, and authenticates with a throwaway key of its own. The
+demo server key in `examples/` is public; never use it for anything real.
+
+```
+$ cargo run --example server
+$ cargo run --example client
+```
+
+They also interoperate with OpenSSL 3.2+ (tested with 4.1). As a client:
+
+```
+$ openssl s_client -connect '[::1]:4433' -tls1_3 \
+    -enable_server_rpk -enable_client_rpk -expected-rpks examples/server_public_key.pem
+```
+
+As a server, `openssl s_server` insists on loading a certificate even though only the raw
+public key is sent, so make a throwaway one from the key. `-verify 1` is needed because the
+example client offers a raw public key for client authentication:
+
+```
+$ openssl req -x509 -key examples/server_private_key.pem -subj /CN=unused -out /tmp/cert.pem
+$ openssl s_server -accept '[::]:4433' -tls1_3 -cert /tmp/cert.pem \
+    -key examples/server_private_key.pem -enable_server_rpk -enable_client_rpk -verify 1 -www
+```
+
+### Known limitation
+
+A client from `client_config()`, with or without an identity, can only connect to raw
+public key servers that request client authentication. RFC 7250 §4.2 says a server that
+does not request a client certificate must omit the `client_certificate_type` extension,
+but rustls 0.23 aborts the handshake when that extension is missing
+(`IncorrectCertificateTypeExtension`). Servers built with `server_config()` always request
+client authentication, so alt-tls peers are unaffected; with other servers, enable client
+certificate requests (e.g. `-verify 1` for `openssl s_server`, as above).
 
 ## Cryptography Providers
 
 We currently are using these:
 
-sha256: [RustCrypto/hashes](https://github.com/RustCrypto/hashes)
+sha256, sha384: [RustCrypto/hashes](https://github.com/RustCrypto/hashes)
 
 blake3: [BLAKE3-team/BLAKE3](https://github.com/BLAKE3-team/BLAKE3)
 
-chacha20poly1305: [RustCrypto/AEADs](https://github.com/RustCrypto/AEADs)
-
-ed25519 and x25519: [curve25519-dalek](https://github.com/dalek-cryptography/curve25519-dalek)
+chacha20poly1305, aes-gcm: [RustCrypto/AEADs](https://github.com/RustCrypto/AEADs)
 
 hmac: [RustCrypto/MACs](https://github.com/RustCrypto/MACs)
 
+ed25519 and x25519: [curve25519-dalek](https://github.com/dalek-cryptography/curve25519-dalek)
+
+HPKE: [hpke-rs](https://crates.io/crates/hpke-rs) with its RustCrypto backend
+
 ## Debugging / Inspecting
 
-For deeper inspection into the TLS you can set some environment varibles when you run
+For deeper inspection into the TLS you can set some environment variables when you run
 the examples, e.g.
 
 ```
@@ -61,8 +137,9 @@ $ RUST_LOG=rustls=trace SSLKEYLOGFILE=sslkeys-client.log cargo run --example cli
 ## HPKE
 
 HPKE [RFC 9180](https://www.rfc-editor.org/rfc/rfc9180.html) standardizes public key
-encryption. We expose a copy of the rustls implementation of an HPKE provider.
-DHKEM_X25519_HKDF_SHA256_CHACHA20_POLY1305 looks nice.
+encryption. The `hpke` module provides a rustls HPKE provider backed by hpke-rs, with
+suites using the DHKEM(P-256) or DHKEM(X25519) KEMs, HKDF-SHA256, and AES-128-GCM,
+AES-256-GCM or ChaCha20-Poly1305. DHKEM_X25519_HKDF_SHA256_CHACHA20_POLY1305 looks nice.
 
 What is an HPKE? It is a newly standardized way to send an encrypted message to someone
 when you just know their public key, adopted into TLS and elsewhere. Previously we had
