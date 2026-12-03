@@ -337,7 +337,10 @@ impl VerifyingKey {
         }
     }
 
-    /// Decode from SubjectPublicKeyInfo DER, detecting the algorithm
+    /// Decode from SubjectPublicKeyInfo DER, detecting the algorithm.
+    ///
+    /// An ECDSA key must be an uncompressed point, as TLS requires (RFC 8422 section 5.1.2),
+    /// so that a key has only one encoding.
     pub fn from_spki(spki: &[u8]) -> Result<VerifyingKey, Error> {
         let info = SubjectPublicKeyInfoRef::try_from(spki)?;
         match info.algorithm.oid {
@@ -353,15 +356,24 @@ impl VerifyingKey {
             MLDSA87_OID => Ok(VerifyingKey::MlDsa87(Box::new(
                 MlDsa87VerifyingKey::from_public_key_der(spki)?,
             ))),
-            EC_PUBLIC_KEY_OID => match info.algorithm.parameters_oid()? {
-                SECP384R1_OID => Ok(VerifyingKey::EcdsaP384(
-                    p384::ecdsa::VerifyingKey::from_public_key_der(spki)?,
-                )),
-                SECP521R1_OID => Ok(VerifyingKey::EcdsaP521(
-                    p521::ecdsa::VerifyingKey::from_public_key_der(spki)?,
-                )),
-                _ => Err(Error::UnsupportedAlgorithm),
-            },
+            EC_PUBLIC_KEY_OID => {
+                let point = info.subject_public_key.raw_bytes();
+                match info.algorithm.parameters_oid()? {
+                    SECP384R1_OID if crate::ecdsa::is_uncompressed_point(point, 48) => {
+                        Ok(VerifyingKey::EcdsaP384(
+                            p384::ecdsa::VerifyingKey::from_public_key_der(spki)?,
+                        ))
+                    }
+                    SECP521R1_OID if crate::ecdsa::is_uncompressed_point(point, 66) => {
+                        Ok(VerifyingKey::EcdsaP521(
+                            p521::ecdsa::VerifyingKey::from_public_key_der(spki)?,
+                        ))
+                    }
+                    // A compressed (or otherwise oddly encoded) point
+                    SECP384R1_OID | SECP521R1_OID => Err(Error::InvalidKey),
+                    _ => Err(Error::UnsupportedAlgorithm),
+                }
+            }
             _ => Err(Error::UnsupportedAlgorithm),
         }
     }

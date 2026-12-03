@@ -14,9 +14,15 @@ use rustls::pki_types::{
 use rustls::sign::{Signer, SigningKey};
 use rustls::{SignatureAlgorithm, SignatureScheme};
 
+/// Whether `point` is an uncompressed SEC1 point (0x04 || X || Y) with coordinates of
+/// `field_len` bytes. TLS allows no other form (RFC 8422 section 5.1.2).
+pub(crate) fn is_uncompressed_point(point: &[u8], field_len: usize) -> bool {
+    point.len() == 1 + 2 * field_len && point[0] == 0x04
+}
+
 macro_rules! ecdsa_scheme {
     (
-        $curve:literal, $krate:ident, $variant:ident, $scheme:expr,
+        $curve:literal, $krate:ident, $variant:ident, $field_len:literal, $scheme:expr,
         $signer:ident, $verifier:ident, $key_alg_id:expr, $sig_alg_id:expr
     ) => {
         #[doc = concat!("A rustls [`SigningKey`] / [`Signer`] for ECDSA on ", $curve)]
@@ -90,6 +96,9 @@ macro_rules! ecdsa_scheme {
                 signature: &[u8],
             ) -> Result<(), InvalidSignature> {
                 use $krate::ecdsa::signature::Verifier;
+                if !is_uncompressed_point(public_key, $field_len) {
+                    return Err(InvalidSignature);
+                }
                 let vk = $krate::ecdsa::VerifyingKey::from_sec1_bytes(public_key)
                     .map_err(|_| InvalidSignature)?;
                 let sig =
@@ -104,6 +113,7 @@ ecdsa_scheme!(
     "P-384 with SHA-384",
     p384,
     EcdsaP384,
+    48,
     SignatureScheme::ECDSA_NISTP384_SHA384,
     EcdsaP384Signer,
     EcdsaP384Verifier,
@@ -115,6 +125,7 @@ ecdsa_scheme!(
     "P-521 with SHA-512",
     p521,
     EcdsaP521,
+    66,
     SignatureScheme::ECDSA_NISTP521_SHA512,
     EcdsaP521Signer,
     EcdsaP521Verifier,
@@ -149,6 +160,21 @@ mod tests {
 
         // Hedged signing: two signatures of the same message differ
         assert_ne!(signer.sign(msg).unwrap(), sig);
+
+        // The same key as a compressed point is refused: by the verifier...
+        let field_len = (point.len() - 1) / 2;
+        let mut compressed = vec![0x02 | (point[point.len() - 1] & 1)];
+        compressed.extend_from_slice(&point[1..1 + field_len]);
+        assert!(verifier.verify_signature(&compressed, msg, &sig).is_err());
+
+        // ...and as a SubjectPublicKeyInfo
+        let bad = rustls::sign::public_key_to_spki(&verifier.public_key_alg_id(), &compressed);
+        let spki = key.verifying_key().to_spki();
+        assert!(matches!(
+            crate::VerifyingKey::from_spki(&bad),
+            Err(crate::Error::InvalidKey)
+        ));
+        assert!(crate::VerifyingKey::from_spki(&spki).is_ok());
     }
 
     #[test]
