@@ -2,6 +2,7 @@
 //!
 //! * [`MLKEM1024`], [`MLKEM768`]: pure ML-KEM (FIPS 203), per draft-ietf-tls-mlkem
 //! * [`SECP384R1MLKEM1024`]: hybrid P-384 ECDHE + ML-KEM-1024, per draft-ietf-tls-ecdhe-mlkem
+//! * [`X25519MLKEM768`]: hybrid ML-KEM-768 + X25519, per draft-ietf-tls-ecdhe-mlkem
 //! * [`SECP521R1`], [`SECP384R1`]: classical NIST curve ECDHE (not post-quantum)
 //! * [`X25519`]: classical X25519 ECDHE (not post-quantum)
 //!
@@ -36,6 +37,7 @@ pub use crate::x25519::X25519;
 pub static ALL_KX_GROUPS: &[&dyn SupportedKxGroup] = &[
     MLKEM1024,
     SECP384R1MLKEM1024,
+    X25519MLKEM768,
     MLKEM768,
     SECP521R1,
     SECP384R1,
@@ -53,6 +55,13 @@ pub static MLKEM1024: &dyn SupportedKxGroup = &MlKem1024Group;
 /// Per draft-ietf-tls-ecdhe-mlkem the classical (ECDHE) component comes first in both
 /// the key shares and the concatenated shared secret.
 pub static SECP384R1MLKEM1024: &dyn SupportedKxGroup = &Secp384r1MlKem1024Group;
+
+/// Hybrid X25519MLKEM768: ML-KEM-768 combined with X25519.
+///
+/// Unlike the other hybrids, draft-ietf-tls-ecdhe-mlkem puts the ML-KEM component first in
+/// both the key shares and the concatenated shared secret. This is the most widely deployed
+/// post-quantum group.
+pub static X25519MLKEM768: &dyn SupportedKxGroup = &X25519MlKem768Group;
 
 /// Classical P-384 ECDHE (secp384r1; not post-quantum).
 pub static SECP384R1: &dyn SupportedKxGroup = &EcdhGroup::<P384>(core::marker::PhantomData);
@@ -378,6 +387,91 @@ impl ActiveKeyExchange for ActiveSecp384r1MlKem1024 {
     }
 }
 
+// ---------------------------------------------------------------------------
+// X25519MLKEM768 hybrid
+// ---------------------------------------------------------------------------
+
+const X25519_LEN: usize = 32;
+
+#[derive(Debug)]
+struct X25519MlKem768Group;
+
+impl SupportedKxGroup for X25519MlKem768Group {
+    fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, Error> {
+        let mlkem = MlKem768Group::generate();
+        let x25519 = X25519.start()?;
+        let pub_key = concat(&mlkem.pub_key, x25519.pub_key());
+        Ok(Box::new(ActiveX25519MlKem768 {
+            mlkem,
+            x25519,
+            pub_key,
+        }))
+    }
+
+    fn start_and_complete(&self, client_share: &[u8]) -> Result<CompletedKeyExchange, Error> {
+        if client_share.len() != MLKEM768_ENCAP_KEY_LEN + X25519_LEN {
+            return Err(INVALID_KEY_SHARE);
+        }
+        let (client_mlkem, client_x25519) = client_share.split_at(MLKEM768_ENCAP_KEY_LEN);
+
+        let (ct, mlkem_ss) = MlKem768Group::encapsulate(client_mlkem)?;
+        let x25519 = X25519.start()?;
+        let pub_key = concat(&ct, x25519.pub_key());
+        let x25519_ss = x25519.complete(client_x25519)?;
+
+        Ok(CompletedKeyExchange {
+            group: self.name(),
+            pub_key,
+            secret: SharedSecret::from(concat(&mlkem_ss, x25519_ss.secret_bytes())),
+        })
+    }
+
+    fn ffdhe_group(&self) -> Option<FfdheGroup<'static>> {
+        None
+    }
+
+    fn name(&self) -> NamedGroup {
+        NamedGroup::X25519MLKEM768
+    }
+
+    fn usable_for_version(&self, version: ProtocolVersion) -> bool {
+        version == ProtocolVersion::TLSv1_3
+    }
+}
+
+struct ActiveX25519MlKem768 {
+    mlkem: ActiveMlKem768,
+    x25519: Box<dyn ActiveKeyExchange>,
+    pub_key: Vec<u8>,
+}
+
+impl ActiveKeyExchange for ActiveX25519MlKem768 {
+    fn complete(self: Box<Self>, peer_pub_key: &[u8]) -> Result<SharedSecret, Error> {
+        if peer_pub_key.len() != MLKEM768_CIPHERTEXT_LEN + X25519_LEN {
+            return Err(INVALID_KEY_SHARE);
+        }
+        let (server_ct, server_x25519) = peer_pub_key.split_at(MLKEM768_CIPHERTEXT_LEN);
+        let mlkem_ss = self.mlkem.decapsulate(server_ct)?;
+        let x25519_ss = self.x25519.complete(server_x25519)?;
+        Ok(SharedSecret::from(concat(
+            &mlkem_ss,
+            x25519_ss.secret_bytes(),
+        )))
+    }
+
+    fn pub_key(&self) -> &[u8] {
+        &self.pub_key
+    }
+
+    fn ffdhe_group(&self) -> Option<FfdheGroup<'static>> {
+        None
+    }
+
+    fn group(&self) -> NamedGroup {
+        NamedGroup::X25519MLKEM768
+    }
+}
+
 fn concat(a: &[u8], b: &[u8]) -> Vec<u8> {
     let mut v = Vec::with_capacity(a.len() + b.len());
     v.extend_from_slice(a);
@@ -421,6 +515,34 @@ mod tests {
             .start_and_complete(MLKEM1024.start().unwrap().pub_key())
             .unwrap();
         assert!(c.complete(&s.pub_key).is_err());
+    }
+
+    #[test]
+    fn x25519_mlkem768_roundtrip() {
+        roundtrip(
+            X25519MLKEM768,
+            MLKEM768_ENCAP_KEY_LEN + X25519_LEN,
+            MLKEM768_CIPHERTEXT_LEN + X25519_LEN,
+        );
+        // 32-byte ML-KEM secret || 32-byte X25519 secret
+        let c = X25519MLKEM768.start().unwrap();
+        let s = X25519MLKEM768.start_and_complete(c.pub_key()).unwrap();
+        assert_eq!(s.secret.secret_bytes().len(), 32 + 32);
+    }
+
+    #[test]
+    fn x25519_mlkem768_rejects_bad_shares() {
+        let c = X25519MLKEM768.start().unwrap();
+        let good = c.pub_key().to_vec();
+        // Wrong length
+        assert!(X25519MLKEM768.start_and_complete(&good[1..]).is_err());
+        // An invalid ML-KEM-768 encapsulation key
+        let mut share = good.clone();
+        share[..MLKEM768_ENCAP_KEY_LEN].fill(0xFF);
+        assert!(X25519MLKEM768.start_and_complete(&share).is_err());
+        // The client rejects a server share of the wrong length
+        let s = X25519MLKEM768.start_and_complete(&good).unwrap();
+        assert!(c.complete(&s.pub_key[1..]).is_err());
     }
 
     #[test]

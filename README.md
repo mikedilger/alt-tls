@@ -6,7 +6,7 @@ authorities: peers authenticate with [RFC 7250](https://www.rfc-editor.org/rfc/r
 public keys, and a peer's identity *is* its public key.
 
 It offers a range of strong options for consumers to choose from: post-quantum ML-KEM key
-exchange (ML-KEM-1024, its hybrid with P-384, or ML-KEM-768), post-quantum ML-DSA-87
+exchange (ML-KEM-1024 or ML-KEM-768, pure or in hybrids), post-quantum ML-DSA-87
 signatures, classical Ed25519 and ECDSA (P-384, P-521) signatures, and non-standard cipher
 suites using BLAKE3 or SHA-512.
 
@@ -97,6 +97,8 @@ and public key in hex, the private key as PKCS#8 PEM, and the public key as PEM.
     * `MLKEM1024`: pure ML-KEM-1024 (FIPS 203, draft-ietf-tls-mlkem)
     * `SECP384R1MLKEM1024`: hybrid P-384 ECDHE + ML-KEM-1024 (codepoint 0x11ED,
       draft-ietf-tls-ecdhe-mlkem)
+    * `X25519MLKEM768`: hybrid ML-KEM-768 + X25519 (codepoint 0x11EC,
+      draft-ietf-tls-ecdhe-mlkem; the most widely deployed post-quantum group)
     * `MLKEM768`: pure ML-KEM-768 (FIPS 203, draft-ietf-tls-mlkem)
     * `SECP521R1`: P-521 ECDHE (classical, not post-quantum)
     * `SECP384R1`: P-384 ECDHE (classical, not post-quantum)
@@ -125,8 +127,9 @@ $ cargo run --example client
 ```
 
 They also interoperate with OpenSSL 3.5+ (tested with 4.1; ML-DSA and ML-KEM need 3.5).
-As a client (choose a group with `-groups MLKEM1024`, `SecP384r1MLKEM1024`, `MLKEM768`,
-`P-521`, `P-384` or `X25519`):
+As a client (choose a group with `-groups MLKEM1024`, `SecP384r1MLKEM1024`,
+`X25519MLKEM768`, `MLKEM768`, `P-521`, `P-384` or `X25519`; OpenSSL's default is
+X25519MLKEM768):
 
 ```
 $ openssl s_client -connect '[::1]:4433' -tls1_3 -groups MLKEM1024 \
