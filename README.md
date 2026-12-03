@@ -182,8 +182,3 @@ A few common suites are also predefined, such as `DHKEM_X25519_HKDF_SHA256_CHACH
 What is an HPKE? It is a newly standardized way to send an encrypted message to someone
 when you just know their public key, adopted into TLS and elsewhere. Previously we had
 a lot of incompatible implementations like BouncyCastle, NaCl box, etc.
-
-## TODO
-
-* Support for secp256k1
-* Figure out why rustls providers for TLS 1.3 don't specify (nor can use) ECDHE or PSK
