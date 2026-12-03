@@ -6,7 +6,7 @@ authorities: peers authenticate with [RFC 7250](https://www.rfc-editor.org/rfc/r
 public keys, and a peer's identity *is* its public key.
 
 It uses modern alternates: post-quantum ML-KEM-1024 key exchange (pure, or hybrid with
-P-384), Ed25519 signatures, and BLAKE3 for hashing and HMAC substitution in a non-standard
+P-384), post-quantum ML-DSA-87 or Ed25519 signatures, and BLAKE3 for hashing and HMAC substitution in a non-standard
 cipher suite.
 
 ## Usage
@@ -44,9 +44,14 @@ cipher suites or key exchange groups.
 ## Identity Management
 
 Keys are `SigningKey` (private) and `VerifyingKey` (public), for a `SignatureAlgorithm`
-(currently Ed25519). A private key is derived from a seed (for Ed25519, the 32-byte private
-key). Private keys are serialized as PKCS#8, and public keys as SubjectPublicKeyInfo (exactly
-what is sent on the wire as a raw public key); decoding detects the algorithm.
+(Ed25519 or ML-DSA-87). A private key is derived from a 32-byte seed (for Ed25519, the
+RFC 8032 private key; for ML-DSA-87, the FIPS 204 seed). ML-DSA-87 public keys are 2592
+bytes (about 3.5 KB as PEM) and signatures 4627 bytes.
+
+Private keys are serialized as PKCS#8, and public keys as SubjectPublicKeyInfo (exactly what
+is sent on the wire as a raw public key); decoding detects the algorithm. ML-DSA-87 private
+keys are written in RFC 9881's seed form; the seed and "both" forms (OpenSSL's default) are
+read.
 
 * `SigningKey::generate(alg)`, `SigningKey::from_seed(alg, seed)` / `seed()`
 * `SigningKey::to_pem()` / `from_pem()`, `to_pkcs8_der()` / `from_pkcs8_der()`
@@ -61,7 +66,8 @@ public key as PEM.
 `provider()` supplies a rustls `CryptoProvider` with a very limited configuration:
 
 * TLS 1.3 only
-* Signature algorithm: Ed25519 only
+* Signature algorithms: Ed25519 and ML-DSA-87 (FIPS 204, draft-ietf-tls-mldsa). Each peer
+  signs with its own key's algorithm, and verifies either.
 * Key exchange groups, in preference order (see the `kx` module):
     * `MLKEM1024`: pure ML-KEM-1024 (FIPS 203, draft-ietf-tls-mlkem)
     * `SECP384R1MLKEM1024`: hybrid P-384 ECDHE + ML-KEM-1024 (codepoint 0x11ED,
@@ -134,6 +140,8 @@ chacha20poly1305, aes-gcm: [RustCrypto/AEADs](https://github.com/RustCrypto/AEAD
 hmac: [RustCrypto/MACs](https://github.com/RustCrypto/MACs)
 
 ed25519 and x25519: [curve25519-dalek](https://github.com/dalek-cryptography/curve25519-dalek)
+
+ml-dsa: [RustCrypto/signatures](https://github.com/RustCrypto/signatures)
 
 ml-kem, p384, p521: [RustCrypto/KEMs](https://github.com/RustCrypto/KEMs), [RustCrypto/elliptic-curves](https://github.com/RustCrypto/elliptic-curves)
 

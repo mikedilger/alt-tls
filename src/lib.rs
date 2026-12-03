@@ -3,7 +3,7 @@
 //! There are no certificates and no certificate authorities: peers authenticate with
 //! [RFC 7250] raw public keys, and a peer's identity *is* its public key.
 //!
-//! * Authentication: Ed25519 raw public keys
+//! * Authentication: raw public keys, signing with Ed25519 or post-quantum ML-DSA-87
 //! * Key exchange, in preference order: ML-KEM-1024, SecP384r1MLKEM1024 (hybrid), P-521,
 //!   P-384, X25519
 //! * Cipher suites, in preference order: `TLS13_CHACHA20_POLY1305_BLAKE3`,
@@ -55,7 +55,9 @@ mod hash;
 mod hmac;
 pub mod hpke;
 mod keys;
+mod mldsa;
 pub use keys::{SignatureAlgorithm, SigningKey, VerifyingKey};
+pub use mldsa::{MlDsa87Signer, MlDsa87Verifier};
 pub mod kx;
 mod quic;
 mod rpk;
@@ -179,7 +181,7 @@ impl rustls::client::ResolvesClientCert for NoClientRawPublicKey {
 ///
 /// * TLS is 1.3 only
 /// * Key exchange is ML-KEM-1024, SecP384r1MLKEM1024, P-521, P-384 or X25519 (see [`kx`])
-/// * Signature algorithm/scheme is ED25519 only
+/// * Signature algorithms/schemes are Ed25519 and ML-DSA-87
 /// * Cipher suites supported include
 ///     * TLS13_CHACHA20_POLY1305_BLAKE3 (non standard)
 ///     * TLS13_AES_256_GCM_SHA512 (non standard)
@@ -201,7 +203,7 @@ pub fn provider() -> CryptoProvider {
 /// configuration, and lets you specify your preferred cipher suites:
 ///
 /// * TLS is 1.3 only
-/// * Signature algorithm/scheme is ED25519 only
+/// * Signature algorithms/schemes are Ed25519 and ML-DSA-87
 pub fn configured_provider(
     cipher_suites: vec::Vec<rustls::SupportedCipherSuite>,
 ) -> CryptoProvider {
@@ -215,8 +217,11 @@ pub fn configured_provider(
 }
 
 pub const SUPPORTED_ALGORITHMS: WebPkiSupportedAlgorithms = WebPkiSupportedAlgorithms {
-    all: &[&Ed25519Verifier],
-    mapping: &[(SignatureScheme::ED25519, &[&Ed25519Verifier])],
+    all: &[&Ed25519Verifier, &MlDsa87Verifier],
+    mapping: &[
+        (SignatureScheme::ED25519, &[&Ed25519Verifier]),
+        (SignatureScheme::ML_DSA_87, &[&MlDsa87Verifier]),
+    ],
 };
 
 #[derive(Debug)]

@@ -85,7 +85,6 @@ fn test_ed25519_encodings_unchanged() {
     );
 
     // Our SPKI matches ed25519-dalek's encoding
-    #[allow(irrefutable_let_patterns)] // until there are other algorithms
     let VerifyingKey::Ed25519(dalek) = sk.verifying_key() else {
         unreachable!()
     };
@@ -195,6 +194,56 @@ fn test_rpk_pinning() {
         err,
         rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure)
     );
+}
+
+#[test]
+fn test_signature_algorithm_pairs() {
+    for &server_alg in SignatureAlgorithm::ALL {
+        for &client_alg in SignatureAlgorithm::ALL {
+            let server_key = SigningKey::generate(server_alg).unwrap();
+            let client_key = SigningKey::generate(client_alg).unwrap();
+
+            // Each side pins the other, alongside a key of every other algorithm
+            let decoys = || {
+                SignatureAlgorithm::ALL
+                    .iter()
+                    .map(|&a| SigningKey::generate(a).unwrap().verifying_key())
+            };
+            let (server, client) = handshake(
+                server_config(
+                    &server_key,
+                    RawPublicKeyVerifier::only(decoys().chain([client_key.verifying_key()])),
+                ),
+                client_config(
+                    Some(&client_key),
+                    RawPublicKeyVerifier::only(decoys().chain([server_key.verifying_key()])),
+                ),
+            )
+            .unwrap_or_else(|e| panic!("{server_alg:?} server, {client_alg:?} client: {e}"));
+
+            assert_eq!(
+                crate::peer_public_key(&server),
+                Some(client_key.verifying_key())
+            );
+            assert_eq!(
+                crate::peer_public_key(&client),
+                Some(server_key.verifying_key())
+            );
+
+            // A different key of the same algorithm is still rejected
+            let impostor = SigningKey::generate(server_alg).unwrap();
+            assert!(
+                handshake(
+                    server_config(&impostor, RawPublicKeyVerifier::any()),
+                    client_config(
+                        Some(&client_key),
+                        RawPublicKeyVerifier::only([server_key.verifying_key()]),
+                    ),
+                )
+                .is_err()
+            );
+        }
+    }
 }
 
 #[test]

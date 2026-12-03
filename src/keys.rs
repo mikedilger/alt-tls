@@ -4,6 +4,7 @@
 //! [`SignatureAlgorithm`]. Encoded keys (PKCS#8, SubjectPublicKeyInfo, PEM) carry their
 //! algorithm, so decoding detects it.
 
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -20,8 +21,11 @@ use zeroize::Zeroizing;
 
 use crate::Error;
 use crate::ed25519::Ed25519Signer;
+use crate::mldsa::{MlDsa87Signer, MlDsa87SigningKey, MlDsa87VerifyingKey};
 
 const ED25519_OID: ObjectIdentifier = ed25519_dalek::pkcs8::ALGORITHM_OID;
+const MLDSA87_OID: ObjectIdentifier =
+    <ml_dsa::MlDsa87 as pkcs8::spki::AssociatedAlgorithmIdentifier>::ALGORITHM_IDENTIFIER.oid;
 
 /// A signature algorithm
 #[non_exhaustive]
@@ -29,16 +33,20 @@ const ED25519_OID: ObjectIdentifier = ed25519_dalek::pkcs8::ALGORITHM_OID;
 pub enum SignatureAlgorithm {
     /// Ed25519 (RFC 8032)
     Ed25519,
+    /// ML-DSA-87 (FIPS 204), per draft-ietf-tls-mldsa (post-quantum)
+    MlDsa87,
 }
 
 impl SignatureAlgorithm {
     /// All supported signature algorithms
-    pub const ALL: &[SignatureAlgorithm] = &[SignatureAlgorithm::Ed25519];
+    pub const ALL: &[SignatureAlgorithm] =
+        &[SignatureAlgorithm::Ed25519, SignatureAlgorithm::MlDsa87];
 
     /// The TLS 1.3 signature scheme for this algorithm
     pub fn scheme(self) -> SignatureScheme {
         match self {
             SignatureAlgorithm::Ed25519 => SignatureScheme::ED25519,
+            SignatureAlgorithm::MlDsa87 => SignatureScheme::ML_DSA_87,
         }
     }
 
@@ -46,6 +54,7 @@ impl SignatureAlgorithm {
     pub fn seed_len(self) -> usize {
         match self {
             SignatureAlgorithm::Ed25519 => 32,
+            SignatureAlgorithm::MlDsa87 => 32,
         }
     }
 }
@@ -53,9 +62,13 @@ impl SignatureAlgorithm {
 /// A signing (private) key: your identity
 #[non_exhaustive]
 #[derive(Clone)]
+// The Ed25519 variant is 224 bytes, which is fine; the ML-DSA-87 key (several KB) is boxed.
+#[allow(clippy::large_enum_variant)]
 pub enum SigningKey {
     /// An Ed25519 signing key
     Ed25519(ed25519_dalek::SigningKey),
+    /// An ML-DSA-87 signing key (boxed: the expanded key is large)
+    MlDsa87(Box<MlDsa87SigningKey>),
 }
 
 impl fmt::Debug for SigningKey {
@@ -77,7 +90,7 @@ impl SigningKey {
     }
 
     /// Derive a signing key from its seed. For Ed25519 the seed is the 32-byte
-    /// RFC 8032 private key.
+    /// RFC 8032 private key; for ML-DSA-87 it is the 32-byte FIPS 204 seed `xi`.
     pub fn from_seed(algorithm: SignatureAlgorithm, seed: &[u8]) -> Result<SigningKey, Error> {
         match algorithm {
             SignatureAlgorithm::Ed25519 => {
@@ -86,6 +99,13 @@ impl SigningKey {
                     seed,
                 )))
             }
+            SignatureAlgorithm::MlDsa87 => {
+                use ml_dsa::KeyInit;
+                let seed: &[u8; 32] = seed.try_into().map_err(|_| Error::InvalidKey)?;
+                Ok(SigningKey::MlDsa87(Box::new(MlDsa87SigningKey::new(
+                    seed.into(),
+                ))))
+            }
         }
     }
 
@@ -93,6 +113,7 @@ impl SigningKey {
     pub fn seed(&self) -> Zeroizing<Vec<u8>> {
         match self {
             SigningKey::Ed25519(k) => Zeroizing::new(k.to_bytes().to_vec()),
+            SigningKey::MlDsa87(k) => Zeroizing::new(k.as_seed().to_vec()),
         }
     }
 
@@ -100,6 +121,7 @@ impl SigningKey {
     pub fn algorithm(&self) -> SignatureAlgorithm {
         match self {
             SigningKey::Ed25519(_) => SignatureAlgorithm::Ed25519,
+            SigningKey::MlDsa87(_) => SignatureAlgorithm::MlDsa87,
         }
     }
 
@@ -107,6 +129,10 @@ impl SigningKey {
     pub fn verifying_key(&self) -> VerifyingKey {
         match self {
             SigningKey::Ed25519(k) => VerifyingKey::Ed25519(k.verifying_key()),
+            SigningKey::MlDsa87(k) => {
+                use ml_dsa::Keypair;
+                VerifyingKey::MlDsa87(Box::new(k.verifying_key()))
+            }
         }
     }
 
@@ -114,6 +140,7 @@ impl SigningKey {
     pub fn to_pkcs8_der(&self) -> Result<PrivateKeyDer<'static>, Error> {
         let doc = match self {
             SigningKey::Ed25519(k) => k.to_pkcs8_der()?,
+            SigningKey::MlDsa87(k) => k.to_pkcs8_der()?,
         };
         Ok(PrivateKeyDer::Pkcs8(doc.as_bytes().to_vec().into()))
     }
@@ -125,6 +152,9 @@ impl SigningKey {
             ED25519_OID => Ok(SigningKey::Ed25519(
                 ed25519_dalek::SigningKey::from_pkcs8_der(der)?,
             )),
+            MLDSA87_OID => Ok(SigningKey::MlDsa87(Box::new(crate::mldsa::decode_pkcs8(
+                der,
+            )?))),
             _ => Err(Error::UnsupportedAlgorithm),
         }
     }
@@ -133,6 +163,7 @@ impl SigningKey {
     pub fn to_pem(&self) -> Result<Zeroizing<String>, Error> {
         match self {
             SigningKey::Ed25519(k) => Ok(k.to_pkcs8_pem(LineEnding::LF)?),
+            SigningKey::MlDsa87(k) => Ok(k.to_pkcs8_pem(LineEnding::LF)?),
         }
     }
 
@@ -149,16 +180,37 @@ impl SigningKey {
     pub(crate) fn signer(&self) -> Arc<dyn rustls::sign::SigningKey> {
         match self {
             SigningKey::Ed25519(k) => Arc::new(Ed25519Signer::new(k.clone())),
+            SigningKey::MlDsa87(k) => Arc::new(MlDsa87Signer::new((**k).clone())),
         }
     }
 }
 
 /// A verifying (public) key: a peer's identity
+///
+/// Two keys are equal if they have the same algorithm and the same encoding.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone)]
 pub enum VerifyingKey {
     /// An Ed25519 verifying key
     Ed25519(ed25519_dalek::VerifyingKey),
+    /// An ML-DSA-87 verifying key (boxed: it is 2592 bytes)
+    MlDsa87(Box<MlDsa87VerifyingKey>),
+}
+
+impl PartialEq for VerifyingKey {
+    fn eq(&self, other: &Self) -> bool {
+        // These are public keys: no need for a constant time comparison
+        self.algorithm() == other.algorithm() && self.to_bytes() == other.to_bytes()
+    }
+}
+
+impl Eq for VerifyingKey {}
+
+impl core::hash::Hash for VerifyingKey {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.algorithm().hash(state);
+        self.to_bytes().hash(state);
+    }
 }
 
 impl VerifyingKey {
@@ -166,13 +218,19 @@ impl VerifyingKey {
     pub fn algorithm(&self) -> SignatureAlgorithm {
         match self {
             VerifyingKey::Ed25519(_) => SignatureAlgorithm::Ed25519,
+            VerifyingKey::MlDsa87(_) => SignatureAlgorithm::MlDsa87,
         }
     }
 
-    /// The raw public key bytes (for Ed25519, the 32-byte RFC 8032 public key)
+    /// The raw public key bytes (for Ed25519, the 32-byte RFC 8032 public key; for
+    /// ML-DSA-87, the 2592-byte FIPS 204 encoded public key)
     pub fn to_bytes(&self) -> Vec<u8> {
         match self {
             VerifyingKey::Ed25519(k) => k.as_bytes().to_vec(),
+            VerifyingKey::MlDsa87(k) => {
+                use ml_dsa::KeyExport;
+                k.to_bytes().to_vec()
+            }
         }
     }
 
@@ -182,6 +240,9 @@ impl VerifyingKey {
         match self {
             VerifyingKey::Ed25519(k) => {
                 rustls::sign::public_key_to_spki(&alg_id::ED25519, k.as_bytes())
+            }
+            VerifyingKey::MlDsa87(_) => {
+                rustls::sign::public_key_to_spki(&alg_id::ML_DSA_87, self.to_bytes())
             }
         }
     }
@@ -193,6 +254,9 @@ impl VerifyingKey {
             ED25519_OID => Ok(VerifyingKey::Ed25519(
                 ed25519_dalek::VerifyingKey::from_public_key_der(spki)?,
             )),
+            MLDSA87_OID => Ok(VerifyingKey::MlDsa87(Box::new(
+                MlDsa87VerifyingKey::from_public_key_der(spki)?,
+            ))),
             _ => Err(Error::UnsupportedAlgorithm),
         }
     }
@@ -201,6 +265,7 @@ impl VerifyingKey {
     pub fn to_pem(&self) -> Result<String, Error> {
         match self {
             VerifyingKey::Ed25519(k) => Ok(k.to_public_key_pem(LineEnding::LF)?),
+            VerifyingKey::MlDsa87(k) => Ok(k.to_public_key_pem(LineEnding::LF)?),
         }
     }
 

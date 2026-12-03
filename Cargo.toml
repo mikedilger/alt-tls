@@ -34,6 +34,7 @@ rustls = { version = "0.23", default-features = false, features = [ "logging" ] 
 sha2 = { version = "0.11", default-features = false }
 x25519-dalek = "3"
 zeroize = { version = "1", default-features = false, features = [ "alloc" ] }
+ml-dsa = { version = "0.1", default-features = false, features = ["alloc", "pkcs8", "zeroize", "rand_core"] }
 ml-kem = { version = "0.3", default-features = false, features = ["alloc", "zeroize"] }
 p384 = { version = "0.14", default-features = false, features = ["ecdh", "arithmetic", "alloc"] }
 p521 = { version = "0.14", default-features = false, features = ["ecdh", "arithmetic", "alloc"] }
