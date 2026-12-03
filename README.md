@@ -13,7 +13,9 @@ the key in hex and in PEM, along with the public key in hex and as SubjectPublic
 There are no certificates. Peers authenticate with RFC 7250 raw public keys: a peer's
 identity *is* its public key. Use `RawPublicKeyVerifier::only([keys])` to accept only
 known peers, or `RawPublicKeyVerifier::any()` to accept any peer that proves possession
-of its key. Present your own key with `certified_key()`.
+of its key. `server_config()` and `client_config()` build ready-to-use rustls configs
+from your signing key and a verifier, and `peer_public_key()` tells you who you are
+talking to after the handshake.
 
 ## TLS
 

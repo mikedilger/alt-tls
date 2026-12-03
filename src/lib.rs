@@ -29,9 +29,15 @@ use ed25519_dalek::pkcs8::DecodePublicKey;
 pub use ed25519_dalek::pkcs8::spki::der::zeroize::Zeroizing;
 pub use ed25519_dalek::{SigningKey, VerifyingKey};
 use rustls::SignatureScheme;
+#[cfg(feature = "std")]
+use rustls::client::AlwaysResolvesClientRawPublicKeys;
 use rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, SubjectPublicKeyInfoDer, alg_id};
+#[cfg(feature = "std")]
+use rustls::server::AlwaysResolvesServerRawPublicKeys;
 use rustls::sign::CertifiedKey;
+#[cfg(feature = "std")]
+use rustls::{ClientConfig, ServerConfig};
 
 /// The SubjectPublicKeyInfo DER of a public key. This is exactly what is sent on the
 /// wire as an RFC 7250 raw public key.
@@ -51,6 +57,92 @@ pub fn certified_key(key: &SigningKey) -> Arc<CertifiedKey> {
         vec![CertificateDer::from(spki.as_ref().to_vec())],
         Arc::new(Ed25519Signer::new(key.clone())),
     ))
+}
+
+/// After the handshake, the public key the peer authenticated with (if any)
+pub fn peer_public_key(conn: &rustls::CommonState) -> Option<VerifyingKey> {
+    let spki = conn.peer_certificates()?.first()?;
+    public_key_from_spki(spki.as_ref()).ok()
+}
+
+#[cfg(feature = "std")]
+/// A TLS 1.3 server config that authenticates with `identity` and verifies
+/// clients with `clients` (use [`RawPublicKeyVerifier::any`] to make client auth optional).
+pub fn server_config(
+    identity: &SigningKey,
+    clients: RawPublicKeyVerifier,
+) -> Result<ServerConfig, Error> {
+    server_config_with_provider(provider(), identity, clients)
+}
+
+#[cfg(feature = "std")]
+/// Like [`server_config`], with a custom provider (e.g. from [`configured_provider`])
+pub fn server_config_with_provider(
+    provider: CryptoProvider,
+    identity: &SigningKey,
+    clients: RawPublicKeyVerifier,
+) -> Result<ServerConfig, Error> {
+    Ok(ServerConfig::builder_with_provider(Arc::new(provider))
+        .with_protocol_versions(&[&rustls::version::TLS13])?
+        .with_client_cert_verifier(clients.into_arc())
+        .with_cert_resolver(Arc::new(AlwaysResolvesServerRawPublicKeys::new(
+            certified_key(identity),
+        ))))
+}
+
+#[cfg(feature = "std")]
+/// A TLS 1.3 client config that verifies the server with `server` (normally
+/// `RawPublicKeyVerifier::only([server_key])`) and optionally authenticates as `identity`.
+pub fn client_config(
+    identity: Option<&SigningKey>,
+    server: RawPublicKeyVerifier,
+) -> Result<ClientConfig, Error> {
+    client_config_with_provider(provider(), identity, server)
+}
+
+#[cfg(feature = "std")]
+/// Like [`client_config`], with a custom provider (e.g. from [`configured_provider`])
+pub fn client_config_with_provider(
+    provider: CryptoProvider,
+    identity: Option<&SigningKey>,
+    server: RawPublicKeyVerifier,
+) -> Result<ClientConfig, Error> {
+    let builder = ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_protocol_versions(&[&rustls::version::TLS13])?
+        .dangerous()
+        .with_custom_certificate_verifier(server.into_arc());
+    Ok(match identity {
+        Some(key) => builder.with_client_cert_resolver(Arc::new(
+            AlwaysResolvesClientRawPublicKeys::new(certified_key(key)),
+        )),
+        // Not `with_no_client_auth()`: we must still advertise RFC 7250 support,
+        // or a raw-public-key-only server rejects the ClientHello
+        None => builder.with_client_cert_resolver(Arc::new(NoClientRawPublicKey)),
+    })
+}
+
+/// Advertises raw public key client authentication but has no key to present
+#[cfg(feature = "std")]
+#[derive(Debug)]
+struct NoClientRawPublicKey;
+
+#[cfg(feature = "std")]
+impl rustls::client::ResolvesClientCert for NoClientRawPublicKey {
+    fn resolve(
+        &self,
+        _root_hint_subjects: &[&[u8]],
+        _sigschemes: &[SignatureScheme],
+    ) -> Option<Arc<CertifiedKey>> {
+        None
+    }
+
+    fn only_raw_public_keys(&self) -> bool {
+        true
+    }
+
+    fn has_certs(&self) -> bool {
+        false
+    }
 }
 
 /// This supplies a rustls `CryptoProvider` that works with a very restricted

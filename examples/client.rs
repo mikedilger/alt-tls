@@ -1,5 +1,4 @@
 use alt_tls::{RawPublicKeyVerifier, VerifyingKey};
-use rustls::ClientConfig;
 use std::io::{Read, Write, stdout};
 use std::net::TcpStream;
 use std::sync::Arc;
@@ -15,19 +14,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .try_into()
             .map_err(|_| "bad key length")?,
     )?;
-    let verifier = RawPublicKeyVerifier::only([server_public_key]).into_arc();
-
-    let client_config = {
-        let mut client_config = ClientConfig::builder_with_provider(alt_tls::provider().into())
-            .with_protocol_versions(&[&rustls::version::TLS13])?
-            .dangerous()
-            .with_custom_certificate_verifier(verifier.clone())
-            .with_no_client_auth();
-
-        client_config.key_log = Arc::new(rustls::KeyLogFile::new());
-
-        Arc::new(client_config)
-    };
+    let mut client_config =
+        alt_tls::client_config(None, RawPublicKeyVerifier::only([server_public_key]))?;
+    client_config.key_log = Arc::new(rustls::KeyLogFile::new());
+    let client_config = Arc::new(client_config);
 
     let server_name = "localhost".try_into().unwrap();
     let mut conn = rustls::ClientConnection::new(client_config.clone(), server_name).unwrap();

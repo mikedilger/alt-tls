@@ -1,5 +1,3 @@
-use rustls::client::AlwaysResolvesClientRawPublicKeys;
-use rustls::server::AlwaysResolvesServerRawPublicKeys;
 use rustls::{ClientConfig, ServerConfig};
 use std::sync::Arc;
 
@@ -26,35 +24,21 @@ fn test_spki_conversions() {
 }
 
 fn server_config(server_key: &SigningKey, clients: RawPublicKeyVerifier) -> Arc<ServerConfig> {
-    Arc::new(
-        ServerConfig::builder_with_provider(crate::provider().into())
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .unwrap()
-            .with_client_cert_verifier(clients.into_arc())
-            .with_cert_resolver(Arc::new(AlwaysResolvesServerRawPublicKeys::new(
-                crate::certified_key(server_key),
-            ))),
-    )
+    Arc::new(crate::server_config(server_key, clients).unwrap())
 }
 
-fn client_config(client_key: &SigningKey, server: RawPublicKeyVerifier) -> Arc<ClientConfig> {
-    Arc::new(
-        ClientConfig::builder_with_provider(crate::provider().into())
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .unwrap()
-            .dangerous()
-            .with_custom_certificate_verifier(server.into_arc())
-            .with_client_cert_resolver(Arc::new(AlwaysResolvesClientRawPublicKeys::new(
-                crate::certified_key(client_key),
-            ))),
-    )
+fn client_config(
+    client_key: Option<&SigningKey>,
+    server: RawPublicKeyVerifier,
+) -> Arc<ClientConfig> {
+    Arc::new(crate::client_config(client_key, server).unwrap())
 }
 
 /// Run a handshake in memory; returns the first error, if any
 fn handshake(
     server_config: Arc<ServerConfig>,
     client_config: Arc<ClientConfig>,
-) -> Result<(), rustls::Error> {
+) -> Result<(rustls::ServerConnection, rustls::ClientConnection), rustls::Error> {
     let mut server = rustls::ServerConnection::new(server_config).unwrap();
     let mut client =
         rustls::ClientConnection::new(client_config, "localhost".try_into().unwrap()).unwrap();
@@ -79,7 +63,7 @@ fn handshake(
         }
         client.process_new_packets()?;
     }
-    Ok(())
+    Ok((server, client))
 }
 
 #[test]
@@ -95,7 +79,7 @@ fn test_rpk_pinning() {
             RawPublicKeyVerifier::only([client_key.verifying_key()]),
         ),
         client_config(
-            &client_key,
+            Some(&client_key),
             RawPublicKeyVerifier::only([server_key.verifying_key()]),
         ),
     )
@@ -104,7 +88,7 @@ fn test_rpk_pinning() {
     // Client expects a different server key
     let err = handshake(
         server_config(&server_key, RawPublicKeyVerifier::any()),
-        client_config(&client_key, RawPublicKeyVerifier::only([stranger])),
+        client_config(Some(&client_key), RawPublicKeyVerifier::only([stranger])),
     )
     .unwrap_err();
     assert_eq!(
@@ -115,13 +99,62 @@ fn test_rpk_pinning() {
     // Server expects a different client key
     let err = handshake(
         server_config(&server_key, RawPublicKeyVerifier::only([stranger])),
-        client_config(&client_key, RawPublicKeyVerifier::any()),
+        client_config(Some(&client_key), RawPublicKeyVerifier::any()),
     )
     .unwrap_err();
     assert_eq!(
         err,
         rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure)
     );
+}
+
+#[test]
+fn test_peer_public_key_and_optional_client_auth() {
+    let server_key = generate_signing_key();
+    let client_key = generate_signing_key();
+
+    // Each side learns the other's key
+    let (server, client) = handshake(
+        server_config(&server_key, RawPublicKeyVerifier::any()),
+        client_config(
+            Some(&client_key),
+            RawPublicKeyVerifier::only([server_key.verifying_key()]),
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        crate::peer_public_key(&server),
+        Some(client_key.verifying_key())
+    );
+    assert_eq!(
+        crate::peer_public_key(&client),
+        Some(server_key.verifying_key())
+    );
+
+    // A client without a key is accepted when client auth is optional
+    let (server, _client) = handshake(
+        server_config(&server_key, RawPublicKeyVerifier::any()),
+        client_config(
+            None,
+            RawPublicKeyVerifier::only([server_key.verifying_key()]),
+        ),
+    )
+    .unwrap();
+    assert_eq!(crate::peer_public_key(&server), None);
+
+    // ...but rejected when the server requires a specific client
+    let err = handshake(
+        server_config(
+            &server_key,
+            RawPublicKeyVerifier::only([client_key.verifying_key()]),
+        ),
+        client_config(
+            None,
+            RawPublicKeyVerifier::only([server_key.verifying_key()]),
+        ),
+    )
+    .unwrap_err();
+    assert_eq!(err, rustls::Error::NoCertificatesPresented);
 }
 
 #[test]
@@ -148,7 +181,7 @@ fn test_data_transfer() {
 
     let client_config = {
         let mut client_config = Arc::unwrap_or_clone(client_config(
-            &client_signing_key,
+            Some(&client_signing_key),
             RawPublicKeyVerifier::only([server_verifying_key]),
         ));
         client_config.alpn_protocols = vec![ALPN.to_vec()];

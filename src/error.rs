@@ -7,6 +7,8 @@ pub enum Error {
     Pkcs8(pkcs8::Error),
     /// Public key encoding/decoding error
     Spki(pkcs8::spki::Error),
+    /// TLS configuration error
+    Rustls(rustls::Error),
     /// The operating system random number generator failed
     Random,
 }
@@ -16,6 +18,10 @@ impl core::error::Error for Error {
         match self {
             Error::Pkcs8(e) => Some(e),
             Error::Spki(e) => Some(e),
+            #[cfg(feature = "std")]
+            Error::Rustls(e) => Some(e),
+            #[cfg(not(feature = "std"))]
+            Error::Rustls(_) => None,
             Error::Random => None,
         }
     }
@@ -26,6 +32,7 @@ impl fmt::Display for Error {
         match self {
             Error::Pkcs8(e) => write!(f, "PKCS8: {e}"),
             Error::Spki(e) => write!(f, "SubjectPublicKeyInfo: {e}"),
+            Error::Rustls(e) => write!(f, "TLS: {e}"),
             Error::Random => write!(f, "random number generator failure"),
         }
     }
@@ -47,5 +54,11 @@ impl From<pkcs8::Error> for Error {
 impl From<pkcs8::spki::Error> for Error {
     fn from(e: pkcs8::spki::Error) -> Error {
         Error::Spki(e)
+    }
+}
+
+impl From<rustls::Error> for Error {
+    fn from(e: rustls::Error) -> Error {
+        Error::Rustls(e)
     }
 }

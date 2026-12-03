@@ -1,7 +1,6 @@
-use alt_tls::SigningKey;
+use alt_tls::{RawPublicKeyVerifier, SigningKey};
 use ed25519_dalek::pkcs8::DecodePrivateKey;
-use rustls::ServerConfig;
-use rustls::server::{Acceptor, AlwaysResolvesServerRawPublicKeys};
+use rustls::server::Acceptor;
 use std::io::Write;
 use std::sync::Arc;
 
@@ -26,13 +25,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server_config = {
         let signing_key = SigningKey::from_pkcs8_pem(PRIVATE_KEY_PEM)?;
 
-        // Present our public key as an RFC 7250 raw public key, not a certificate
-        let mut server_config = ServerConfig::builder_with_provider(alt_tls::provider().into())
-            .with_protocol_versions(&[&rustls::version::TLS13])?
-            .with_no_client_auth()
-            .with_cert_resolver(Arc::new(AlwaysResolvesServerRawPublicKeys::new(
-                alt_tls::certified_key(&signing_key),
-            )));
+        // Present our public key as an RFC 7250 raw public key, not a certificate.
+        // Clients may optionally authenticate with any key.
+        let mut server_config = alt_tls::server_config(&signing_key, RawPublicKeyVerifier::any())?;
 
         server_config.key_log = Arc::new(rustls::KeyLogFile::new());
 
