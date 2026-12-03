@@ -69,9 +69,16 @@ fn test_key_conversions() {
 fn test_ed25519_encodings_unchanged() {
     use ed25519_dalek::pkcs8::EncodePublicKey;
 
-    // The demo keys decode, and re-encode byte for byte
-    let private_pem = include_str!("../examples/server_private_key.pem");
-    let public_pem = include_str!("../examples/server_public_key.pem");
+    // A known key decodes, and re-encodes byte for byte (this was the Ed25519 demo key)
+    let private_pem = "-----BEGIN PRIVATE KEY-----
+MFECAQEwBQYDK2VwBCIEIAyQ/NgbwYYHMMem43ZoHPUxPmEX15a/iafNKNun1oNm
+gSEATOXHLpRvDeOfQxrjcciymz2e7JkuccU/t59wIsDy0KA=
+-----END PRIVATE KEY-----
+";
+    let public_pem = "-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEATOXHLpRvDeOfQxrjcciymz2e7JkuccU/t59wIsDy0KA=
+-----END PUBLIC KEY-----
+";
     let sk = SigningKey::from_pem(private_pem).unwrap();
     assert_eq!(sk.to_pem().unwrap().as_str(), private_pem);
     assert_eq!(sk.verifying_key().to_pem().unwrap(), public_pem);

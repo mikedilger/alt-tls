@@ -16,7 +16,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let server_key = VerifyingKey::from_pem(SERVER_PUBLIC_KEY_PEM)?;
 
-    // The client authenticates too, with a throwaway identity
+    // The client authenticates too, with a throwaway identity. The server key is
+    // ML-DSA-87; peers may use different signature algorithms.
     let client_key = SigningKey::generate(SignatureAlgorithm::Ed25519)?;
 
     let mut client_config =

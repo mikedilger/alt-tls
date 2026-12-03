@@ -57,9 +57,9 @@ read.
 * `SigningKey::to_pem()` / `from_pem()`, `to_pkcs8_der()` / `from_pkcs8_der()`
 * `VerifyingKey::to_pem()` / `from_pem()`, `to_spki()` / `from_spki()`, `to_bytes()`
 
-Two binaries are provided: `generate_ed25519_identity` and `import_ed25519_identity` (from a
-hex seed). They print the seed and public key in hex, the private key as PKCS#8 PEM, and the
-public key as PEM.
+Two binaries are provided: `generate_identity <ed25519 | ml-dsa-87>` and
+`import_identity <ed25519 | ml-dsa-87> <hex_seed>`. They print the seed and public key in
+hex, the private key as PKCS#8 PEM, and the public key as PEM.
 
 ## TLS
 
@@ -89,16 +89,16 @@ HMAC construction.
 ## Examples
 
 `examples/server.rs` and `examples/client.rs` talk to each other with mutual
-authentication. The client pins the server's public key from
-`examples/server_public_key.pem`, and authenticates with a throwaway key of its own. The
-demo server key in `examples/` is public; never use it for anything real.
+authentication. The server has an ML-DSA-87 key; the client pins the server's public key
+from `examples/server_public_key.pem`, and authenticates with a throwaway Ed25519 key of its
+own. The demo server key in `examples/` is public; never use it for anything real.
 
 ```
 $ cargo run --example server
 $ cargo run --example client
 ```
 
-They also interoperate with OpenSSL 3.2+, or 3.5+ for the ML-KEM groups (tested with 4.1).
+They also interoperate with OpenSSL 3.5+ (tested with 4.1; ML-DSA and ML-KEM need 3.5).
 As a client (choose a group with `-groups MLKEM1024`, `SecP384r1MLKEM1024`, `P-521`, `P-384`
 or `X25519`):
 

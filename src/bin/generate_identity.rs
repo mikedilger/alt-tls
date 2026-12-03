@@ -1,16 +1,35 @@
-//! Generate a new Ed25519 identity and print it.
+//! Generate a new identity and print it.
+//!
+//! Usage: `generate_identity <ed25519 | ml-dsa-87>`
 
 use alt_tls::{SignatureAlgorithm, SigningKey};
 
 fn main() {
+    let usage = format!("USAGE: generate_identity <{ALGORITHMS}>");
+    let algorithm = std::env::args()
+        .nth(1)
+        .and_then(|a| parse_algorithm(&a))
+        .unwrap_or_else(|| panic!("{usage}"));
+
     eprintln!("WARNING: This just prints secrets to your console. Use as example only.\n");
 
-    let signing_key = SigningKey::generate(SignatureAlgorithm::Ed25519).unwrap();
+    let signing_key = SigningKey::generate(algorithm).unwrap();
     print_identity(&signing_key);
+}
+
+const ALGORITHMS: &str = "ed25519 | ml-dsa-87";
+
+fn parse_algorithm(name: &str) -> Option<SignatureAlgorithm> {
+    match name {
+        "ed25519" => Some(SignatureAlgorithm::Ed25519),
+        "ml-dsa-87" => Some(SignatureAlgorithm::MlDsa87),
+        _ => None,
+    }
 }
 
 fn print_identity(signing_key: &SigningKey) {
     let verifying_key = signing_key.verifying_key();
+    println!("ALGORITHM: {:?}\n", signing_key.algorithm());
     println!(
         "PRIVATE SIGNING KEY SEED (hex):\n{}\n",
         hex::encode(&*signing_key.seed())

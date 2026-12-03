@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 const PORT: u16 = 4433;
 
-// Demo identity only: this key is public, never use it for anything real.
-// Generate your own with `cargo run --bin generate_ed25519_identity`.
+// Demo ML-DSA-87 identity only: this key is public, never use it for anything real.
+// Generate your own with `cargo run --bin generate_identity ml-dsa-87`.
 const PRIVATE_KEY_PEM: &str = include_str!("server_private_key.pem");
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
