@@ -222,10 +222,7 @@ fn test_data_transfer() {
 
         // Write test data over TLS
         for l in 0..99 {
-            let mut msg = vec![0_u8; LEN];
-            for i in 0..LEN {
-                msg[i] = ((l * LEN + i) % 256) as u8;
-            }
+            let msg: Vec<u8> = (0..LEN).map(|i| ((l * LEN + i) % 256) as u8).collect();
             tls.write_all(&msg).unwrap();
             if l % 3 == 0 {
                 // only flush sometimes
@@ -235,8 +232,9 @@ fn test_data_transfer() {
         tls.conn.send_close_notify();
         tls.flush().unwrap();
 
-        let mut bye = [0; 4];
-        tls.read(&mut bye).unwrap();
+        let mut bye = [0; 3];
+        tls.read_exact(&mut bye).unwrap();
+        assert_eq!(&bye, b"BYE");
     });
 
     let server_name = "127.99.99.99".try_into().unwrap();
@@ -255,10 +253,7 @@ fn test_data_transfer() {
 
     let len = received.len();
     eprintln!("Received {len} bytes");
-    let mut proper = vec![0_u8; len];
-    for i in 0..len {
-        proper[i] = (i % 256) as u8
-    }
+    let proper: Vec<u8> = (0..len).map(|i| (i % 256) as u8).collect();
 
     tls.write_all(b"BYE").unwrap();
     tls.conn.send_close_notify();
