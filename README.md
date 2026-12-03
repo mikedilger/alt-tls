@@ -75,6 +75,10 @@ let policy = Policy::all()
 let server_config = policy.server_config(&server_key, verifier)?;
 ```
 
+For QUIC, keep `TLS13_AES_128_GCM_SHA256` among the cipher suites (it can be last): QUIC
+protects its Initial packets with it whichever suite is then negotiated, and rustls will
+not start a QUIC connection without it.
+
 The signature algorithms restrict the peer keys you accept (a peer key of any other algorithm
 is rejected, even if pinned), not your own key. When client authentication is optional
 (`RawPublicKeyVerifier::any()`), a client whose key the server does not accept connects

@@ -78,6 +78,8 @@ pub use tls13::*;
 mod x25519;
 
 #[cfg(test)]
+mod quic_test;
+#[cfg(test)]
 mod test;
 
 use rustls::SignatureScheme;

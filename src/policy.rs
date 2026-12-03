@@ -63,7 +63,11 @@ impl Policy {
         }
     }
 
-    /// Use only these cipher suites, most preferred first
+    /// Use only these cipher suites, most preferred first.
+    ///
+    /// For QUIC, include [`crate::TLS13_AES_128_GCM_SHA256`] (it can be last): QUIC protects
+    /// its Initial packets with it whichever suite is then negotiated, and rustls will not
+    /// start a QUIC connection without it.
     pub fn with_cipher_suites(
         mut self,
         cipher_suites: impl IntoIterator<Item = SupportedCipherSuite>,
