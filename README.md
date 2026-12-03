@@ -231,8 +231,6 @@ use alt_tls::hpke::{Aead, HpkeRs, Kdf, Kem};
 static MY_SUITE: HpkeRs = HpkeRs::new(Kem::MlKem1024, Kdf::HkdfSha384, Aead::Aes256Gcm);
 ```
 
-A few common suites are also predefined, such as `DHKEM_X25519_HKDF_SHA256_CHACHA20_POLY1305`.
-
 What is an HPKE? It is a newly standardized way to send an encrypted message to someone
 when you just know their public key, adopted into TLS and elsewhere. Previously we had
 a lot of incompatible implementations like BouncyCastle, NaCl box, etc.

@@ -104,42 +104,12 @@ impl Aead {
     }
 }
 
-/// A selection of predefined HPKE suites. Any combination of [`Kem`], [`Kdf`] and
-/// [`Aead`] is supported: build others with [`HpkeRs::new`].
-///
-/// Note: hpke-rs w/ rust-crypto does not support the P-521 or X448 DH KEMs.
-pub static ALL_SUPPORTED_SUITES: &[&dyn Hpke] = &[
-    DHKEM_P256_HKDF_SHA256_AES_128,
-    DHKEM_P256_HKDF_SHA256_AES_256,
-    DHKEM_P256_HKDF_SHA256_CHACHA20_POLY1305,
-    DHKEM_X25519_HKDF_SHA256_AES_128,
-    DHKEM_X25519_HKDF_SHA256_AES_256,
-    DHKEM_X25519_HKDF_SHA256_CHACHA20_POLY1305,
-];
-
-pub static DHKEM_P256_HKDF_SHA256_AES_128: &HpkeRs =
-    &HpkeRs::new(Kem::DhKemP256, Kdf::HkdfSha256, Aead::Aes128Gcm);
-
-pub static DHKEM_P256_HKDF_SHA256_AES_256: &HpkeRs =
-    &HpkeRs::new(Kem::DhKemP256, Kdf::HkdfSha256, Aead::Aes256Gcm);
-
-pub static DHKEM_P256_HKDF_SHA256_CHACHA20_POLY1305: &HpkeRs =
-    &HpkeRs::new(Kem::DhKemP256, Kdf::HkdfSha256, Aead::ChaCha20Poly1305);
-
-pub static DHKEM_X25519_HKDF_SHA256_AES_128: &HpkeRs =
-    &HpkeRs::new(Kem::DhKemX25519, Kdf::HkdfSha256, Aead::Aes128Gcm);
-
-pub static DHKEM_X25519_HKDF_SHA256_AES_256: &HpkeRs =
-    &HpkeRs::new(Kem::DhKemX25519, Kdf::HkdfSha256, Aead::Aes256Gcm);
-
-pub static DHKEM_X25519_HKDF_SHA256_CHACHA20_POLY1305: &HpkeRs =
-    &HpkeRs::new(Kem::DhKemX25519, Kdf::HkdfSha256, Aead::ChaCha20Poly1305);
-
 /// A HPKE suite backed by the [hpke-rs] crate and its rust-crypto cryptography provider.
 ///
 /// [hpke-rs]: https://github.com/franziskuskiefer/hpke-rs
 ///
 /// Build one from any combination of [`Kem`], [`Kdf`] and [`Aead`] with [`HpkeRs::new`].
+/// (hpke-rs with its rust-crypto backend does not support the P-521 or X448 DH KEMs.)
 /// It is a `const fn`, so suites can also be `static`s (as rustls ECH configuration needs):
 ///
 /// ```
