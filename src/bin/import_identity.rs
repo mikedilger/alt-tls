@@ -1,7 +1,7 @@
 //! Import an identity from its seed (hex) and print it. The seed is 32 bytes for
-//! Ed25519 and ML-DSA-87, and the private scalar (48 or 66 bytes) for ECDSA.
+//! Ed25519 and ML-DSA, and the private scalar (48 or 66 bytes) for ECDSA.
 //!
-//! Usage: `import_identity <ed25519 | ml-dsa-87 | ecdsa-p384 | ecdsa-p521> <hex_seed>`
+//! Usage: `import_identity <ed25519 | ml-dsa-87 | ml-dsa-65 | ml-dsa-44 | ecdsa-p384 | ecdsa-p521> <hex_seed>`
 
 use alt_tls::{SignatureAlgorithm, SigningKey};
 
@@ -22,12 +22,14 @@ fn main() {
     print_identity(&signing_key);
 }
 
-const ALGORITHMS: &str = "ed25519 | ml-dsa-87 | ecdsa-p384 | ecdsa-p521";
+const ALGORITHMS: &str = "ed25519 | ml-dsa-87 | ml-dsa-65 | ml-dsa-44 | ecdsa-p384 | ecdsa-p521";
 
 fn parse_algorithm(name: &str) -> Option<SignatureAlgorithm> {
     match name {
         "ed25519" => Some(SignatureAlgorithm::Ed25519),
         "ml-dsa-87" => Some(SignatureAlgorithm::MlDsa87),
+        "ml-dsa-65" => Some(SignatureAlgorithm::MlDsa65),
+        "ml-dsa-44" => Some(SignatureAlgorithm::MlDsa44),
         "ecdsa-p384" => Some(SignatureAlgorithm::EcdsaP384Sha384),
         "ecdsa-p521" => Some(SignatureAlgorithm::EcdsaP521Sha512),
         _ => None,

@@ -3,7 +3,7 @@
 //! There are no certificates and no certificate authorities: peers authenticate with
 //! [RFC 7250] raw public keys, and a peer's identity *is* its public key.
 //!
-//! * Authentication: raw public keys, signing with post-quantum ML-DSA-87, Ed25519, or
+//! * Authentication: raw public keys, signing with post-quantum ML-DSA (87, 65 or 44), Ed25519, or
 //!   ECDSA (P-384/SHA-384, P-521/SHA-512)
 //! * Key exchange, in preference order: ML-KEM-1024, SecP384r1MLKEM1024 (hybrid),
 //!   X25519MLKEM768 (hybrid), ML-KEM-768, P-521, P-384, X25519
@@ -62,7 +62,9 @@ pub mod hpke;
 mod keys;
 mod mldsa;
 pub use keys::{SignatureAlgorithm, SigningKey, VerifyingKey};
-pub use mldsa::{MlDsa87Signer, MlDsa87Verifier};
+pub use mldsa::{
+    MlDsa44Signer, MlDsa44Verifier, MlDsa65Signer, MlDsa65Verifier, MlDsa87Signer, MlDsa87Verifier,
+};
 pub mod kx;
 mod policy;
 pub use policy::Policy;
@@ -136,7 +138,7 @@ pub fn client_config(
 /// * TLS is 1.3 only
 /// * Key exchange is ML-KEM-1024, SecP384r1MLKEM1024, X25519MLKEM768, ML-KEM-768, P-521,
 ///   P-384 or X25519 (see [`kx`])
-/// * Signature algorithms/schemes are Ed25519, ML-DSA-87, ECDSA P-384/SHA-384 and
+/// * Signature algorithms/schemes are Ed25519, ML-DSA-87/65/44, ECDSA P-384/SHA-384 and
 ///   ECDSA P-521/SHA-512
 /// * Cipher suites supported include
 ///     * TLS13_CHACHA20_POLY1305_BLAKE3 (non standard)
@@ -155,12 +157,16 @@ pub const SUPPORTED_ALGORITHMS: WebPkiSupportedAlgorithms = WebPkiSupportedAlgor
     all: &[
         &Ed25519Verifier,
         &MlDsa87Verifier,
+        &MlDsa65Verifier,
+        &MlDsa44Verifier,
         &EcdsaP384Verifier,
         &EcdsaP521Verifier,
     ],
     mapping: &[
         (SignatureScheme::ED25519, &[&Ed25519Verifier]),
         (SignatureScheme::ML_DSA_87, &[&MlDsa87Verifier]),
+        (SignatureScheme::ML_DSA_65, &[&MlDsa65Verifier]),
+        (SignatureScheme::ML_DSA_44, &[&MlDsa44Verifier]),
         (
             SignatureScheme::ECDSA_NISTP384_SHA384,
             &[&EcdsaP384Verifier],

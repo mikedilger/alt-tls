@@ -6,8 +6,8 @@ authorities: peers authenticate with [RFC 7250](https://www.rfc-editor.org/rfc/r
 public keys, and a peer's identity *is* its public key.
 
 It offers a range of strong options for consumers to choose from: post-quantum ML-KEM key
-exchange (ML-KEM-1024 or ML-KEM-768, pure or in hybrids), post-quantum ML-DSA-87
-signatures, classical Ed25519 and ECDSA (P-384, P-521) signatures, and non-standard cipher
+exchange (ML-KEM-1024 or ML-KEM-768, pure or in hybrids), post-quantum ML-DSA signatures
+(ML-DSA-87, ML-DSA-65 or ML-DSA-44), classical Ed25519 and ECDSA (P-384, P-521) signatures, and non-standard cipher
 suites using BLAKE3 or SHA-512.
 
 ## Usage
@@ -112,13 +112,21 @@ configs yourself; then also restrict your verifier with
 ## Identity Management
 
 Keys are `SigningKey` (private) and `VerifyingKey` (public), for a `SignatureAlgorithm`
-(Ed25519, ML-DSA-87, ECDSA P-384/SHA-384 or ECDSA P-521/SHA-512). A private key is derived
-from a seed: for Ed25519 the 32-byte RFC 8032 private key, for ML-DSA-87 the 32-byte
-FIPS 204 seed, and for ECDSA the private scalar (48 bytes for P-384, 66 for P-521).
-ML-DSA-87 public keys are 2592 bytes (about 3.5 KB as PEM) and signatures 4627 bytes.
+(Ed25519, ML-DSA-87, ML-DSA-65, ML-DSA-44, ECDSA P-384/SHA-384 or ECDSA P-521/SHA-512). A
+private key is derived from a seed: for Ed25519 the 32-byte RFC 8032 private key, for ML-DSA
+the 32-byte FIPS 204 seed, and for ECDSA the private scalar (48 bytes for P-384, 66 for
+P-521).
+
+ML-DSA keys and signatures are large, more so at the higher security levels:
+
+| Algorithm | NIST security category | Public key | Signature |
+|-----------|------------------------|------------|-----------|
+| ML-DSA-44 | 2                      | 1312 bytes | 2420 bytes |
+| ML-DSA-65 | 3                      | 1952 bytes | 3309 bytes |
+| ML-DSA-87 | 5                      | 2592 bytes | 4627 bytes |
 
 Private keys are serialized as PKCS#8, and public keys as SubjectPublicKeyInfo (exactly what
-is sent on the wire as a raw public key); decoding detects the algorithm. ML-DSA-87 private
+is sent on the wire as a raw public key); decoding detects the algorithm. ML-DSA private
 keys are written in RFC 9881's seed form; the seed and "both" forms (OpenSSL's default) are
 read.
 
@@ -127,7 +135,8 @@ read.
 * `VerifyingKey::to_pem()` / `from_pem()`, `to_spki()` / `from_spki()`, `to_bytes()`
 
 Two binaries are provided: `generate_identity <alg>` and `import_identity <alg> <hex_seed>`,
-where `<alg>` is `ed25519`, `ml-dsa-87`, `ecdsa-p384` or `ecdsa-p521`. They print the seed
+where `<alg>` is `ed25519`, `ml-dsa-87`, `ml-dsa-65`, `ml-dsa-44`, `ecdsa-p384` or
+`ecdsa-p521`. They print the seed
 and public key in hex, the private key as PKCS#8 PEM, and the public key as PEM.
 
 ## TLS
@@ -135,7 +144,8 @@ and public key in hex, the private key as PKCS#8 PEM, and the public key as PEM.
 `provider()` supplies a rustls `CryptoProvider` with a very limited configuration:
 
 * TLS 1.3 only
-* Signature algorithms: Ed25519, ML-DSA-87 (FIPS 204, draft-ietf-tls-mldsa),
+* Signature algorithms: Ed25519, ML-DSA-87, ML-DSA-65 and ML-DSA-44 (FIPS 204,
+  draft-ietf-tls-mldsa),
   `ecdsa_secp384r1_sha384` and `ecdsa_secp521r1_sha512`. Each peer signs with its own key's
   algorithm, and verifies any of them.
 * Key exchange groups, in preference order (see the `kx` module):

@@ -22,12 +22,19 @@ use zeroize::Zeroizing;
 use crate::Error;
 use crate::ecdsa::{EcdsaP384Signer, EcdsaP521Signer};
 use crate::ed25519::Ed25519Signer;
-use crate::mldsa::{MlDsa87Signer, MlDsa87SigningKey, MlDsa87VerifyingKey};
+use crate::mldsa::{
+    MlDsa44Signer, MlDsa44SigningKey, MlDsa44VerifyingKey, MlDsa65Signer, MlDsa65SigningKey,
+    MlDsa65VerifyingKey, MlDsa87Signer, MlDsa87SigningKey, MlDsa87VerifyingKey,
+};
 
 const ED25519_OID: ObjectIdentifier = ed25519_dalek::pkcs8::ALGORITHM_OID;
 const EC_PUBLIC_KEY_OID: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.2.1");
 const SECP384R1_OID: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.34");
 const SECP521R1_OID: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.35");
+const MLDSA44_OID: ObjectIdentifier =
+    <ml_dsa::MlDsa44 as pkcs8::spki::AssociatedAlgorithmIdentifier>::ALGORITHM_IDENTIFIER.oid;
+const MLDSA65_OID: ObjectIdentifier =
+    <ml_dsa::MlDsa65 as pkcs8::spki::AssociatedAlgorithmIdentifier>::ALGORITHM_IDENTIFIER.oid;
 const MLDSA87_OID: ObjectIdentifier =
     <ml_dsa::MlDsa87 as pkcs8::spki::AssociatedAlgorithmIdentifier>::ALGORITHM_IDENTIFIER.oid;
 
@@ -37,8 +44,15 @@ const MLDSA87_OID: ObjectIdentifier =
 pub enum SignatureAlgorithm {
     /// Ed25519 (RFC 8032)
     Ed25519,
-    /// ML-DSA-87 (FIPS 204), per draft-ietf-tls-mldsa (post-quantum)
+    /// ML-DSA-87 (FIPS 204), per draft-ietf-tls-mldsa (post-quantum; NIST security
+    /// category 5)
     MlDsa87,
+    /// ML-DSA-65 (FIPS 204), per draft-ietf-tls-mldsa (post-quantum; NIST security
+    /// category 3)
+    MlDsa65,
+    /// ML-DSA-44 (FIPS 204), per draft-ietf-tls-mldsa (post-quantum; NIST security
+    /// category 2)
+    MlDsa44,
     /// ECDSA on P-384 with SHA-384 (`ecdsa_secp384r1_sha384`)
     EcdsaP384Sha384,
     /// ECDSA on P-521 with SHA-512 (`ecdsa_secp521r1_sha512`)
@@ -50,6 +64,8 @@ impl SignatureAlgorithm {
     pub const ALL: &[SignatureAlgorithm] = &[
         SignatureAlgorithm::Ed25519,
         SignatureAlgorithm::MlDsa87,
+        SignatureAlgorithm::MlDsa65,
+        SignatureAlgorithm::MlDsa44,
         SignatureAlgorithm::EcdsaP384Sha384,
         SignatureAlgorithm::EcdsaP521Sha512,
     ];
@@ -59,6 +75,8 @@ impl SignatureAlgorithm {
         match self {
             SignatureAlgorithm::Ed25519 => SignatureScheme::ED25519,
             SignatureAlgorithm::MlDsa87 => SignatureScheme::ML_DSA_87,
+            SignatureAlgorithm::MlDsa65 => SignatureScheme::ML_DSA_65,
+            SignatureAlgorithm::MlDsa44 => SignatureScheme::ML_DSA_44,
             SignatureAlgorithm::EcdsaP384Sha384 => SignatureScheme::ECDSA_NISTP384_SHA384,
             SignatureAlgorithm::EcdsaP521Sha512 => SignatureScheme::ECDSA_NISTP521_SHA512,
         }
@@ -68,7 +86,9 @@ impl SignatureAlgorithm {
     pub fn seed_len(self) -> usize {
         match self {
             SignatureAlgorithm::Ed25519 => 32,
-            SignatureAlgorithm::MlDsa87 => 32,
+            SignatureAlgorithm::MlDsa87
+            | SignatureAlgorithm::MlDsa65
+            | SignatureAlgorithm::MlDsa44 => 32,
             SignatureAlgorithm::EcdsaP384Sha384 => 48,
             SignatureAlgorithm::EcdsaP521Sha512 => 66,
         }
@@ -78,13 +98,17 @@ impl SignatureAlgorithm {
 /// A signing (private) key: your identity
 #[non_exhaustive]
 #[derive(Clone)]
-// The Ed25519 variant is 224 bytes, which is fine; the ML-DSA-87 key (several KB) is boxed.
+// The Ed25519 variant is 224 bytes, which is fine; the ML-DSA keys (several KB) are boxed.
 #[allow(clippy::large_enum_variant)]
 pub enum SigningKey {
     /// An Ed25519 signing key
     Ed25519(ed25519_dalek::SigningKey),
     /// An ML-DSA-87 signing key (boxed: the expanded key is large)
     MlDsa87(Box<MlDsa87SigningKey>),
+    /// An ML-DSA-65 signing key (boxed: the expanded key is large)
+    MlDsa65(Box<MlDsa65SigningKey>),
+    /// An ML-DSA-44 signing key (boxed: the expanded key is large)
+    MlDsa44(Box<MlDsa44SigningKey>),
     /// An ECDSA P-384 signing key
     EcdsaP384(p384::ecdsa::SigningKey),
     /// An ECDSA P-521 signing key
@@ -118,7 +142,10 @@ impl SigningKey {
                     .map(SigningKey::EcdsaP521)
                     .map_err(|_| Error::Random);
             }
-            SignatureAlgorithm::Ed25519 | SignatureAlgorithm::MlDsa87 => {}
+            SignatureAlgorithm::Ed25519
+            | SignatureAlgorithm::MlDsa87
+            | SignatureAlgorithm::MlDsa65
+            | SignatureAlgorithm::MlDsa44 => {}
         }
         let mut seed = Zeroizing::new(alloc::vec![0u8; algorithm.seed_len()]);
         crate::fill_random(&mut seed)?;
@@ -126,7 +153,7 @@ impl SigningKey {
     }
 
     /// Derive a signing key from its seed. For Ed25519 the seed is the 32-byte
-    /// RFC 8032 private key; for ML-DSA-87 it is the 32-byte FIPS 204 seed `xi`; for ECDSA
+    /// RFC 8032 private key; for ML-DSA it is the 32-byte FIPS 204 seed `xi`; for ECDSA
     /// it is the private scalar (48 bytes for P-384, 66 for P-521), which must be in range.
     pub fn from_seed(algorithm: SignatureAlgorithm, seed: &[u8]) -> Result<SigningKey, Error> {
         match algorithm {
@@ -140,6 +167,20 @@ impl SigningKey {
                 use ml_dsa::KeyInit;
                 let seed: &[u8; 32] = seed.try_into().map_err(|_| Error::InvalidKey)?;
                 Ok(SigningKey::MlDsa87(Box::new(MlDsa87SigningKey::new(
+                    seed.into(),
+                ))))
+            }
+            SignatureAlgorithm::MlDsa65 => {
+                use ml_dsa::KeyInit;
+                let seed: &[u8; 32] = seed.try_into().map_err(|_| Error::InvalidKey)?;
+                Ok(SigningKey::MlDsa65(Box::new(MlDsa65SigningKey::new(
+                    seed.into(),
+                ))))
+            }
+            SignatureAlgorithm::MlDsa44 => {
+                use ml_dsa::KeyInit;
+                let seed: &[u8; 32] = seed.try_into().map_err(|_| Error::InvalidKey)?;
+                Ok(SigningKey::MlDsa44(Box::new(MlDsa44SigningKey::new(
                     seed.into(),
                 ))))
             }
@@ -168,6 +209,8 @@ impl SigningKey {
             // `to_bytes()` returns the secret by value: wipe that copy too
             SigningKey::Ed25519(k) => Zeroizing::new(Zeroizing::new(k.to_bytes()).to_vec()),
             SigningKey::MlDsa87(k) => Zeroizing::new(k.as_seed().to_vec()),
+            SigningKey::MlDsa65(k) => Zeroizing::new(k.as_seed().to_vec()),
+            SigningKey::MlDsa44(k) => Zeroizing::new(k.as_seed().to_vec()),
             SigningKey::EcdsaP384(k) => Zeroizing::new(Zeroizing::new(k.to_bytes()).to_vec()),
             SigningKey::EcdsaP521(k) => Zeroizing::new(Zeroizing::new(k.to_bytes()).to_vec()),
         }
@@ -178,6 +221,8 @@ impl SigningKey {
         match self {
             SigningKey::Ed25519(_) => SignatureAlgorithm::Ed25519,
             SigningKey::MlDsa87(_) => SignatureAlgorithm::MlDsa87,
+            SigningKey::MlDsa65(_) => SignatureAlgorithm::MlDsa65,
+            SigningKey::MlDsa44(_) => SignatureAlgorithm::MlDsa44,
             SigningKey::EcdsaP384(_) => SignatureAlgorithm::EcdsaP384Sha384,
             SigningKey::EcdsaP521(_) => SignatureAlgorithm::EcdsaP521Sha512,
         }
@@ -191,6 +236,14 @@ impl SigningKey {
                 use ml_dsa::Keypair;
                 VerifyingKey::MlDsa87(Box::new(k.verifying_key()))
             }
+            SigningKey::MlDsa65(k) => {
+                use ml_dsa::Keypair;
+                VerifyingKey::MlDsa65(Box::new(k.verifying_key()))
+            }
+            SigningKey::MlDsa44(k) => {
+                use ml_dsa::Keypair;
+                VerifyingKey::MlDsa44(Box::new(k.verifying_key()))
+            }
             SigningKey::EcdsaP384(k) => VerifyingKey::EcdsaP384(*k.verifying_key()),
             SigningKey::EcdsaP521(k) => VerifyingKey::EcdsaP521(*k.verifying_key()),
         }
@@ -201,6 +254,8 @@ impl SigningKey {
         let doc = match self {
             SigningKey::Ed25519(k) => k.to_pkcs8_der()?,
             SigningKey::MlDsa87(k) => k.to_pkcs8_der()?,
+            SigningKey::MlDsa65(k) => k.to_pkcs8_der()?,
+            SigningKey::MlDsa44(k) => k.to_pkcs8_der()?,
             SigningKey::EcdsaP384(k) => k.to_pkcs8_der()?,
             SigningKey::EcdsaP521(k) => k.to_pkcs8_der()?,
         };
@@ -214,9 +269,15 @@ impl SigningKey {
             ED25519_OID => Ok(SigningKey::Ed25519(
                 ed25519_dalek::SigningKey::from_pkcs8_der(der)?,
             )),
-            MLDSA87_OID => Ok(SigningKey::MlDsa87(Box::new(crate::mldsa::decode_pkcs8(
-                der,
-            )?))),
+            MLDSA87_OID => Ok(SigningKey::MlDsa87(Box::new(
+                crate::mldsa::decode_pkcs8_87(der)?,
+            ))),
+            MLDSA65_OID => Ok(SigningKey::MlDsa65(Box::new(
+                crate::mldsa::decode_pkcs8_65(der)?,
+            ))),
+            MLDSA44_OID => Ok(SigningKey::MlDsa44(Box::new(
+                crate::mldsa::decode_pkcs8_44(der)?,
+            ))),
             EC_PUBLIC_KEY_OID => match info.algorithm.parameters_oid()? {
                 SECP384R1_OID => Ok(SigningKey::EcdsaP384(
                     p384::ecdsa::SigningKey::from_pkcs8_der(der)?,
@@ -235,6 +296,8 @@ impl SigningKey {
         match self {
             SigningKey::Ed25519(k) => Ok(k.to_pkcs8_pem(LineEnding::LF)?),
             SigningKey::MlDsa87(k) => Ok(k.to_pkcs8_pem(LineEnding::LF)?),
+            SigningKey::MlDsa65(k) => Ok(k.to_pkcs8_pem(LineEnding::LF)?),
+            SigningKey::MlDsa44(k) => Ok(k.to_pkcs8_pem(LineEnding::LF)?),
             SigningKey::EcdsaP384(k) => Ok(k.to_pkcs8_pem(LineEnding::LF)?),
             SigningKey::EcdsaP521(k) => Ok(k.to_pkcs8_pem(LineEnding::LF)?),
         }
@@ -254,6 +317,8 @@ impl SigningKey {
         match self {
             SigningKey::Ed25519(k) => Arc::new(Ed25519Signer::new(k.clone())),
             SigningKey::MlDsa87(k) => Arc::new(MlDsa87Signer::new((**k).clone())),
+            SigningKey::MlDsa65(k) => Arc::new(MlDsa65Signer::new((**k).clone())),
+            SigningKey::MlDsa44(k) => Arc::new(MlDsa44Signer::new((**k).clone())),
             SigningKey::EcdsaP384(k) => Arc::new(EcdsaP384Signer::new(k.clone())),
             SigningKey::EcdsaP521(k) => Arc::new(EcdsaP521Signer::new(k.clone())),
         }
@@ -270,6 +335,10 @@ pub enum VerifyingKey {
     Ed25519(ed25519_dalek::VerifyingKey),
     /// An ML-DSA-87 verifying key (boxed: it is 2592 bytes)
     MlDsa87(Box<MlDsa87VerifyingKey>),
+    /// An ML-DSA-65 verifying key (boxed: it is 1952 bytes)
+    MlDsa65(Box<MlDsa65VerifyingKey>),
+    /// An ML-DSA-44 verifying key (boxed: it is 1312 bytes)
+    MlDsa44(Box<MlDsa44VerifyingKey>),
     /// An ECDSA P-384 verifying key
     EcdsaP384(p384::ecdsa::VerifyingKey),
     /// An ECDSA P-521 verifying key
@@ -298,18 +367,28 @@ impl VerifyingKey {
         match self {
             VerifyingKey::Ed25519(_) => SignatureAlgorithm::Ed25519,
             VerifyingKey::MlDsa87(_) => SignatureAlgorithm::MlDsa87,
+            VerifyingKey::MlDsa65(_) => SignatureAlgorithm::MlDsa65,
+            VerifyingKey::MlDsa44(_) => SignatureAlgorithm::MlDsa44,
             VerifyingKey::EcdsaP384(_) => SignatureAlgorithm::EcdsaP384Sha384,
             VerifyingKey::EcdsaP521(_) => SignatureAlgorithm::EcdsaP521Sha512,
         }
     }
 
     /// The raw public key bytes (for Ed25519, the 32-byte RFC 8032 public key; for
-    /// ML-DSA-87, the 2592-byte FIPS 204 encoded public key; for ECDSA, the uncompressed
+    /// ML-DSA, the FIPS 204 encoded public key; for ECDSA, the uncompressed
     /// SEC1 point)
     pub fn to_bytes(&self) -> Vec<u8> {
         match self {
             VerifyingKey::Ed25519(k) => k.as_bytes().to_vec(),
             VerifyingKey::MlDsa87(k) => {
+                use ml_dsa::KeyExport;
+                k.to_bytes().to_vec()
+            }
+            VerifyingKey::MlDsa65(k) => {
+                use ml_dsa::KeyExport;
+                k.to_bytes().to_vec()
+            }
+            VerifyingKey::MlDsa44(k) => {
                 use ml_dsa::KeyExport;
                 k.to_bytes().to_vec()
             }
@@ -327,6 +406,12 @@ impl VerifyingKey {
             }
             VerifyingKey::MlDsa87(_) => {
                 rustls::sign::public_key_to_spki(&alg_id::ML_DSA_87, self.to_bytes())
+            }
+            VerifyingKey::MlDsa65(_) => {
+                rustls::sign::public_key_to_spki(&alg_id::ML_DSA_65, self.to_bytes())
+            }
+            VerifyingKey::MlDsa44(_) => {
+                rustls::sign::public_key_to_spki(&alg_id::ML_DSA_44, self.to_bytes())
             }
             VerifyingKey::EcdsaP384(_) => {
                 rustls::sign::public_key_to_spki(&alg_id::ECDSA_P384, self.to_bytes())
@@ -356,6 +441,12 @@ impl VerifyingKey {
             MLDSA87_OID => Ok(VerifyingKey::MlDsa87(Box::new(
                 MlDsa87VerifyingKey::from_public_key_der(spki)?,
             ))),
+            MLDSA65_OID => Ok(VerifyingKey::MlDsa65(Box::new(
+                MlDsa65VerifyingKey::from_public_key_der(spki)?,
+            ))),
+            MLDSA44_OID => Ok(VerifyingKey::MlDsa44(Box::new(
+                MlDsa44VerifyingKey::from_public_key_der(spki)?,
+            ))),
             EC_PUBLIC_KEY_OID => {
                 let point = info.subject_public_key.raw_bytes();
                 match info.algorithm.parameters_oid()? {
@@ -383,6 +474,8 @@ impl VerifyingKey {
         match self {
             VerifyingKey::Ed25519(k) => Ok(k.to_public_key_pem(LineEnding::LF)?),
             VerifyingKey::MlDsa87(k) => Ok(k.to_public_key_pem(LineEnding::LF)?),
+            VerifyingKey::MlDsa65(k) => Ok(k.to_public_key_pem(LineEnding::LF)?),
+            VerifyingKey::MlDsa44(k) => Ok(k.to_public_key_pem(LineEnding::LF)?),
             VerifyingKey::EcdsaP384(k) => Ok(k.to_public_key_pem(LineEnding::LF)?),
             VerifyingKey::EcdsaP521(k) => Ok(k.to_public_key_pem(LineEnding::LF)?),
         }
