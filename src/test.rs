@@ -424,6 +424,69 @@ fn test_empty_policy() {
 }
 
 #[test]
+fn test_session_resumption() {
+    // Pass anything still queued after the handshake (e.g. session tickets) to the client
+    fn deliver_post_handshake(
+        server: &mut rustls::ServerConnection,
+        client: &mut rustls::ClientConnection,
+    ) {
+        let mut buf = Vec::new();
+        while server.wants_write() {
+            server.write_tls(&mut buf).unwrap();
+        }
+        let mut rd = &buf[..];
+        while !rd.is_empty() {
+            client.read_tls(&mut rd).unwrap();
+        }
+        client.process_new_packets().unwrap();
+    }
+
+    let server_key = SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap();
+    let client_key = generate_signing_key();
+    let server = server_config(
+        &server_key,
+        RawPublicKeyVerifier::only([client_key.verifying_key()]),
+    );
+    let client = client_config(
+        Some(&client_key),
+        RawPublicKeyVerifier::only([server_key.verifying_key()]),
+    );
+
+    for n in 0..3 {
+        let (mut s, mut c) = handshake(server.clone(), client.clone()).unwrap();
+        deliver_post_handshake(&mut s, &mut c);
+
+        // The first connection is a full handshake; later ones resume with a PSK
+        let expected = if n == 0 {
+            rustls::HandshakeKind::Full
+        } else {
+            rustls::HandshakeKind::Resumed
+        };
+        assert_eq!(c.handshake_kind(), Some(expected));
+        assert_eq!(s.handshake_kind(), Some(expected));
+
+        // rustls only resumes with a fresh key exchange (psk_dhe_ke), so forward secrecy
+        // and post-quantum key exchange are kept
+        assert_eq!(
+            c.negotiated_key_exchange_group().map(|g| g.name()),
+            Some(rustls::NamedGroup::MLKEM1024)
+        );
+
+        // Resumed connections carry the peer identities from the original full handshake
+        assert_eq!(crate::peer_public_key(&c), Some(server_key.verifying_key()));
+        assert_eq!(crate::peer_public_key(&s), Some(client_key.verifying_key()));
+    }
+
+    // Session caches belong to a config: a new client config does a full handshake
+    let fresh_client = client_config(
+        Some(&client_key),
+        RawPublicKeyVerifier::only([server_key.verifying_key()]),
+    );
+    let (_, c) = handshake(server, fresh_client).unwrap();
+    assert_eq!(c.handshake_kind(), Some(rustls::HandshakeKind::Full));
+}
+
+#[test]
 fn test_peer_public_key_and_optional_client_auth() {
     let server_key = generate_signing_key();
     let client_key = generate_signing_key();
