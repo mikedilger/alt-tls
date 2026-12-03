@@ -4,15 +4,10 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
-use alloc::string::String;
-use alloc::string::ToString;
 use alloc::sync::Arc;
 use alloc::vec;
-use core::ops::Deref;
 
 mod aead;
-mod cert;
-pub use cert::SelfSignedCertificateVerifier;
 mod ed25519;
 pub use ed25519::{Ed25519Signer, Ed25519Verifier};
 mod error;
@@ -21,6 +16,8 @@ mod hash;
 mod hmac;
 pub mod hpke;
 mod quic;
+mod rpk;
+pub use rpk::RawPublicKeyVerifier;
 mod tls13;
 pub use tls13::*;
 mod x25519;
@@ -28,66 +25,32 @@ mod x25519;
 #[cfg(test)]
 mod test;
 
-use ed25519_dalek::pkcs8::EncodePrivateKey;
-use ed25519_dalek::pkcs8::spki::der::pem::LineEnding;
+use ed25519_dalek::pkcs8::DecodePublicKey;
 pub use ed25519_dalek::pkcs8::spki::der::zeroize::Zeroizing;
 pub use ed25519_dalek::{SigningKey, VerifyingKey};
-use rcgen::{CertificateParams, KeyPair};
 use rustls::SignatureScheme;
 use rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms};
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, SubjectPublicKeyInfoDer, alg_id};
+use rustls::sign::CertifiedKey;
 
-/// This generates a self-signed certificate from an ed25519 private signing key
-pub fn certificate_pem(signing_key: &SigningKey) -> Result<String, Error> {
-    let signing_key_pem = signing_key.to_pkcs8_pem(LineEnding::LF)?;
-    let rcgen_keypair = KeyPair::from_pem(signing_key_pem.deref())?;
-
-    let cert = CertificateParams::new(vec![
-        "IGNORE THE NAME, DETERMINE TRUST FROM THE KEY".to_string(),
-    ])?
-    .self_signed(&rcgen_keypair)?;
-
-    Ok(cert.pem())
+/// The SubjectPublicKeyInfo DER of a public key. This is exactly what is sent on the
+/// wire as an RFC 7250 raw public key.
+pub fn public_key_spki(key: &VerifyingKey) -> SubjectPublicKeyInfoDer<'static> {
+    rustls::sign::public_key_to_spki(&alg_id::ED25519, key.as_bytes())
 }
 
-/// This generates a self-signed CertificateDer and PrivateKeyDer for use with rustls
-/// as either server or client-side identity
-pub fn self_signed_tls_identity(
-    signing_key: &SigningKey,
-    distinguished_names: vec::Vec<String>,
-) -> Result<(CertificateDer<'static>, PrivateKeyDer<'static>), Error> {
-    let private_key_der = {
-        let dalek_secret_document_der = signing_key.to_pkcs8_der()?;
-        let private_pkcs8_key_der: PrivatePkcs8KeyDer<'_> =
-            dalek_secret_document_der.as_bytes().into();
-        let private_pkcs8_key_der: PrivatePkcs8KeyDer<'static> = private_pkcs8_key_der.clone_key();
-        PrivateKeyDer::Pkcs8(private_pkcs8_key_der)
-    };
-
-    let certificate_der = {
-        use crate::alloc::borrow::ToOwned;
-        let certificate_params = CertificateParams::new(distinguished_names)?;
-        let key_pair = KeyPair::try_from(&private_key_der)?;
-        let certificate = certificate_params.self_signed(&key_pair)?;
-        certificate.der().to_owned()
-    };
-
-    Ok((certificate_der, private_key_der))
+/// Parse an Ed25519 public key from SubjectPublicKeyInfo DER
+pub fn public_key_from_spki(spki: &[u8]) -> Result<VerifyingKey, Error> {
+    Ok(VerifyingKey::from_public_key_der(spki)?)
 }
 
-/// This extracts the ed25519 public key from a CertificateDer
-pub fn public_key_from_certificate_der(
-    cert: &CertificateDer<'static>,
-) -> Result<VerifyingKey, Error> {
-    let (_, cert) = x509_parser::parse_x509_certificate(cert).map_err(|_| Error::X509)?;
-    Ok(VerifyingKey::from_bytes(
-        cert.tbs_certificate
-            .subject_pki
-            .subject_public_key
-            .as_ref()
-            .try_into()
-            .unwrap(), // REMOVE UNWRAP
-    )?)
+/// A rustls `CertifiedKey` presenting `key` as an RFC 7250 raw public key
+pub fn certified_key(key: &SigningKey) -> Arc<CertifiedKey> {
+    let spki = public_key_spki(&key.verifying_key());
+    Arc::new(CertifiedKey::new(
+        vec![CertificateDer::from(spki.as_ref().to_vec())],
+        Arc::new(Ed25519Signer::new(key.clone())),
+    ))
 }
 
 /// This supplies a rustls `CryptoProvider` that works with a very restricted

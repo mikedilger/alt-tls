@@ -1,3 +1,4 @@
+use alt_tls::{RawPublicKeyVerifier, VerifyingKey};
 use rustls::ClientConfig;
 use std::io::{Read, Write, stdout};
 use std::net::TcpStream;
@@ -8,14 +9,13 @@ const PORT: u32 = 4433;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     env_logger::init();
 
-    let server_public_key =
-        hex::decode("4ce5c72e946f0de39f431ae371c8b29b3d9eec992e71c53fb79f7022c0f2d0a0")?;
-
-    let verifier = Arc::new(alt_tls::SelfSignedCertificateVerifier::new(
-        alt_tls::SUPPORTED_ALGORITHMS,
-        vec![rustls::SignatureScheme::ED25519],
-        Some(server_public_key),
-    ));
+    // The server is identified by its public key alone: no certificate, no CA, no name.
+    let server_public_key = VerifyingKey::from_bytes(
+        &hex::decode("4ce5c72e946f0de39f431ae371c8b29b3d9eec992e71c53fb79f7022c0f2d0a0")?
+            .try_into()
+            .map_err(|_| "bad key length")?,
+    )?;
+    let verifier = RawPublicKeyVerifier::only([server_public_key]).into_arc();
 
     let client_config = {
         let mut client_config = ClientConfig::builder_with_provider(alt_tls::provider().into())

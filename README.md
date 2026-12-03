@@ -8,10 +8,12 @@ for hashing and HMAC substitution.
 
 Two binaries are provided: `generate_ed25519_identity` and `import_ed25519_identity`
 which generate (or import from hex) ed25519 secret signing key identities, and outputs
-the key in hex, in PEM, and also as a self-signed certificate in PEM.
+the key in hex and in PEM, along with the public key in hex and as SubjectPublicKeyInfo PEM.
 
-The certificate generated has af Distinguised Name with an alternate name
-that simply reads "IGNORE THE NAME, DETERMINE TRUST FROM THE KEY".
+There are no certificates. Peers authenticate with RFC 7250 raw public keys: a peer's
+identity *is* its public key. Use `RawPublicKeyVerifier::only([keys])` to accept only
+known peers, or `RawPublicKeyVerifier::any()` to accept any peer that proves possession
+of its key. Present your own key with `certified_key()`.
 
 ## TLS
 

@@ -1,79 +1,156 @@
-#[test]
-fn test_key_and_cert_conversions() {
-    use ed25519_dalek::SigningKey;
+use rustls::client::AlwaysResolvesClientRawPublicKeys;
+use rustls::server::AlwaysResolvesServerRawPublicKeys;
+use rustls::{ClientConfig, ServerConfig};
+use std::sync::Arc;
 
+use crate::{RawPublicKeyVerifier, SigningKey};
+
+fn generate_signing_key() -> SigningKey {
     let mut csprng = rand_core::UnwrapErr(getrandom::SysRng);
-    let signing_key = SigningKey::generate(&mut csprng);
+    SigningKey::generate(&mut csprng)
+}
 
-    let (certificate_der, _private_key_der) =
-        crate::self_signed_tls_identity(&signing_key, vec!["testing".to_owned()]).unwrap();
+#[test]
+fn test_spki_conversions() {
+    use ed25519_dalek::pkcs8::EncodePublicKey;
 
-    let pubkey_extracted = crate::public_key_from_certificate_der(&certificate_der).unwrap();
+    let vk = generate_signing_key().verifying_key();
 
-    assert_eq!(pubkey_extracted, signing_key.verifying_key());
+    // Our SPKI matches ed25519-dalek's encoding, and round trips
+    let spki = crate::public_key_spki(&vk);
+    assert_eq!(spki.as_ref(), vk.to_public_key_der().unwrap().as_bytes());
+    assert_eq!(crate::public_key_from_spki(spki.as_ref()).unwrap(), vk);
+
+    // Garbage is rejected
+    assert!(crate::public_key_from_spki(&spki.as_ref()[1..]).is_err());
+}
+
+fn server_config(server_key: &SigningKey, clients: RawPublicKeyVerifier) -> Arc<ServerConfig> {
+    Arc::new(
+        ServerConfig::builder_with_provider(crate::provider().into())
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_client_cert_verifier(clients.into_arc())
+            .with_cert_resolver(Arc::new(AlwaysResolvesServerRawPublicKeys::new(
+                crate::certified_key(server_key),
+            ))),
+    )
+}
+
+fn client_config(client_key: &SigningKey, server: RawPublicKeyVerifier) -> Arc<ClientConfig> {
+    Arc::new(
+        ClientConfig::builder_with_provider(crate::provider().into())
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .dangerous()
+            .with_custom_certificate_verifier(server.into_arc())
+            .with_client_cert_resolver(Arc::new(AlwaysResolvesClientRawPublicKeys::new(
+                crate::certified_key(client_key),
+            ))),
+    )
+}
+
+/// Run a handshake in memory; returns the first error, if any
+fn handshake(
+    server_config: Arc<ServerConfig>,
+    client_config: Arc<ClientConfig>,
+) -> Result<(), rustls::Error> {
+    let mut server = rustls::ServerConnection::new(server_config).unwrap();
+    let mut client =
+        rustls::ClientConnection::new(client_config, "localhost".try_into().unwrap()).unwrap();
+    while client.is_handshaking() || server.is_handshaking() {
+        let mut buf = Vec::new();
+        while client.wants_write() {
+            client.write_tls(&mut buf).unwrap();
+        }
+        let mut rd = &buf[..];
+        while !rd.is_empty() {
+            server.read_tls(&mut rd).unwrap();
+        }
+        server.process_new_packets()?;
+
+        let mut buf = Vec::new();
+        while server.wants_write() {
+            server.write_tls(&mut buf).unwrap();
+        }
+        let mut rd = &buf[..];
+        while !rd.is_empty() {
+            client.read_tls(&mut rd).unwrap();
+        }
+        client.process_new_packets()?;
+    }
+    Ok(())
+}
+
+#[test]
+fn test_rpk_pinning() {
+    let server_key = generate_signing_key();
+    let client_key = generate_signing_key();
+    let stranger = generate_signing_key().verifying_key();
+
+    // Both sides pinned correctly
+    handshake(
+        server_config(
+            &server_key,
+            RawPublicKeyVerifier::only([client_key.verifying_key()]),
+        ),
+        client_config(
+            &client_key,
+            RawPublicKeyVerifier::only([server_key.verifying_key()]),
+        ),
+    )
+    .unwrap();
+
+    // Client expects a different server key
+    let err = handshake(
+        server_config(&server_key, RawPublicKeyVerifier::any()),
+        client_config(&client_key, RawPublicKeyVerifier::only([stranger])),
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure)
+    );
+
+    // Server expects a different client key
+    let err = handshake(
+        server_config(&server_key, RawPublicKeyVerifier::only([stranger])),
+        client_config(&client_key, RawPublicKeyVerifier::any()),
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure)
+    );
 }
 
 #[test]
 fn test_data_transfer() {
-    use rustls::{ClientConfig, KeyLogFile, ServerConfig};
+    use rustls::KeyLogFile;
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
-    use std::sync::Arc;
 
     pub const ALPN: &[u8] = b"testing";
 
-    let mut csprng = rand_core::UnwrapErr(getrandom::SysRng);
-
-    let server_signing_key = ed25519_dalek::SigningKey::generate(&mut csprng);
+    let server_signing_key = generate_signing_key();
     let server_verifying_key = server_signing_key.verifying_key();
-    let client_signing_key = ed25519_dalek::SigningKey::generate(&mut csprng);
+    let client_signing_key = generate_signing_key();
 
     let server_config = {
-        // Create a certificate verifier that accepts self-signed client certificates
-        // using ed25519
-        let servers_client_verifier = Arc::new(crate::SelfSignedCertificateVerifier::new(
-            crate::SUPPORTED_ALGORITHMS,
-            vec![rustls::SignatureScheme::ED25519],
-            None, // any client public key is allowed
+        let mut server_config = Arc::unwrap_or_clone(server_config(
+            &server_signing_key,
+            RawPublicKeyVerifier::only([client_signing_key.verifying_key()]),
         ));
-
-        // Create a self-signed TLS identity for server
-        let (server_certificate_der, server_private_key_der) =
-            crate::self_signed_tls_identity(&server_signing_key, vec!["testing".to_string()])
-                .unwrap();
-
-        let mut server_config = ServerConfig::builder_with_provider(crate::provider().into())
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .unwrap()
-            .with_client_cert_verifier(servers_client_verifier.clone())
-            .with_single_cert(vec![server_certificate_der], server_private_key_der)
-            .unwrap();
         server_config.alpn_protocols = vec![ALPN.to_vec()];
         server_config.key_log = Arc::new(KeyLogFile::new());
         Arc::new(server_config)
     };
 
     let client_config = {
-        // Create a certificate verifier that accepts self-signed client certificates
-        // using ed25519, requiring the server cert only
-        let clients_server_verifier = Arc::new(crate::SelfSignedCertificateVerifier::new(
-            crate::SUPPORTED_ALGORITHMS,
-            vec![rustls::SignatureScheme::ED25519],
-            Some(server_verifying_key.as_bytes().to_vec()), // Must be the expected server
+        let mut client_config = Arc::unwrap_or_clone(client_config(
+            &client_signing_key,
+            RawPublicKeyVerifier::only([server_verifying_key]),
         ));
-
-        // Create a self-signed TLS identity for client
-        let (client_certificate_der, client_private_key_der) =
-            crate::self_signed_tls_identity(&client_signing_key, vec!["testing".to_string()])
-                .unwrap();
-
-        let mut client_config = ClientConfig::builder_with_provider(crate::provider().into())
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .unwrap()
-            .dangerous()
-            .with_custom_certificate_verifier(clients_server_verifier.clone())
-            .with_client_auth_cert(vec![client_certificate_der], client_private_key_der)
-            .unwrap();
         client_config.alpn_protocols = vec![ALPN.to_vec()];
         Arc::new(client_config)
     };

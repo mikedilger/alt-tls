@@ -1,6 +1,6 @@
 use ed25519_dalek::SigningKey;
-use ed25519_dalek::pkcs8::EncodePrivateKey;
 use ed25519_dalek::pkcs8::spki::der::pem::LineEnding;
+use ed25519_dalek::pkcs8::{EncodePrivateKey, EncodePublicKey};
 use std::env;
 use std::ops::Deref;
 
@@ -37,6 +37,9 @@ fn main() {
         signing_key_pem.deref()
     );
 
-    let cert_pem = alt_tls::certificate_pem(&signing_key).unwrap();
-    println!("PUBLIC SELF-SIGNED CERTIFICATE (pem):\n{}\n", cert_pem);
+    let verifying_key_pem = signing_key
+        .verifying_key()
+        .to_public_key_pem(LINE_ENDING)
+        .unwrap();
+    println!("PUBLIC VERIFYING KEY (pem, spki):\n{}\n", verifying_key_pem);
 }

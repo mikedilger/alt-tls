@@ -10,6 +10,12 @@ use rustls::{SignatureAlgorithm, SignatureScheme};
 #[derive(Clone, Debug)]
 pub struct Ed25519Signer(Arc<ed25519_dalek::SigningKey>);
 
+impl Ed25519Signer {
+    pub fn new(key: ed25519_dalek::SigningKey) -> Self {
+        Self(Arc::new(key))
+    }
+}
+
 impl TryFrom<&PrivateKeyDer<'_>> for Ed25519Signer {
     type Error = rustls::Error;
 

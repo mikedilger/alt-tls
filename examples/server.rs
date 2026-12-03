@@ -1,7 +1,7 @@
+use alt_tls::SigningKey;
+use ed25519_dalek::pkcs8::DecodePrivateKey;
 use rustls::ServerConfig;
-use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-use rustls::server::Acceptor;
+use rustls::server::{Acceptor, AlwaysResolvesServerRawPublicKeys};
 use std::io::Write;
 use std::sync::Arc;
 
@@ -13,37 +13,26 @@ const PORT: u32 = 4433;
 // PUBLIC
 // 4ce5c72e946f0de39f431ae371c8b29b3d9eec992e71c53fb79f7022c0f2d0a0
 
-const PRIVATE_KEY_PEM: &'static [u8] = b"
+const PRIVATE_KEY_PEM: &str = "
 -----BEGIN PRIVATE KEY-----
 MFECAQEwBQYDK2VwBCIEIAyQ/NgbwYYHMMem43ZoHPUxPmEX15a/iafNKNun1oNm
 gSEATOXHLpRvDeOfQxrjcciymz2e7JkuccU/t59wIsDy0KA=
 -----END PRIVATE KEY-----
 ";
 
-const CERTIFICATE_PEM: &'static [u8] = b"
------BEGIN CERTIFICATE-----
-MIIBQTCB9KADAgECAhRdQRxgwE3AKtdNANjuOVBSgFp92jAFBgMrZXAwITEfMB0G
-A1UEAwwWcmNnZW4gc2VsZiBzaWduZWQgY2VydDAgFw03NTAxMDEwMDAwMDBaGA80
-MDk2MDEwMTAwMDAwMFowITEfMB0GA1UEAwwWcmNnZW4gc2VsZiBzaWduZWQgY2Vy
-dDAqMAUGAytlcAMhAEzlxy6Ubw3jn0Ma43HIsps9nuyZLnHFP7efcCLA8tCgozww
-OjA4BgNVHREEMTAvgi1JR05PUkUgVEhFIE5BTUUsIERFVEVSTUlORSBUUlVTVCBG
-Uk9NIFRIRSBLRVkwBQYDK2VwA0EAXo66iB3f+lmMrpI33cZX4uLdmypnycMEz91Z
-USRxthGimGPX6JESRNUpGNVLjYoP+Mfa9e3suaPGe1pMeufaAA==
------END CERTIFICATE-----
-";
-
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     env_logger::init();
 
     let server_config = {
-        let private_key = PrivateKeyDer::from_pem_slice(PRIVATE_KEY_PEM).unwrap();
-        let cert = CertificateDer::from_pem_slice(CERTIFICATE_PEM).unwrap();
+        let signing_key = SigningKey::from_pkcs8_pem(PRIVATE_KEY_PEM)?;
 
+        // Present our public key as an RFC 7250 raw public key, not a certificate
         let mut server_config = ServerConfig::builder_with_provider(alt_tls::provider().into())
             .with_protocol_versions(&[&rustls::version::TLS13])?
             .with_no_client_auth()
-            .with_single_cert(vec![cert], private_key)
-            .unwrap();
+            .with_cert_resolver(Arc::new(AlwaysResolvesServerRawPublicKeys::new(
+                alt_tls::certified_key(&signing_key),
+            )));
 
         server_config.key_log = Arc::new(rustls::KeyLogFile::new());
 
