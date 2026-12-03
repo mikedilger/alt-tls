@@ -18,6 +18,7 @@ use ml_kem::kem::{Decapsulate, KeyExport, TryKeyInit};
 use rustls::crypto::{ActiveKeyExchange, CompletedKeyExchange, SharedSecret, SupportedKxGroup};
 use rustls::ffdhe_groups::FfdheGroup;
 use rustls::{Error, NamedGroup, PeerMisbehaved, ProtocolVersion};
+use zeroize::Zeroizing;
 
 /// IANA codepoint for SecP384r1MLKEM1024 (draft-ietf-tls-ecdhe-mlkem).
 /// rustls 0.23 does not name this group, so we use `NamedGroup::Unknown`.
@@ -71,8 +72,8 @@ pub static SECP384R1: &dyn SupportedKxGroup = &EcdhGroup::<P384>(core::marker::P
 pub static SECP521R1: &dyn SupportedKxGroup = &EcdhGroup::<P521>(core::marker::PhantomData);
 
 /// 32 bytes from the operating system, or an error (never a panic) if it has none to give
-fn random_32() -> Result<zeroize::Zeroizing<[u8; 32]>, Error> {
-    let mut bytes = zeroize::Zeroizing::new([0u8; 32]);
+fn random_32() -> Result<Zeroizing<[u8; 32]>, Error> {
+    let mut bytes = Zeroizing::new([0u8; 32]);
     crate::fill_random(&mut *bytes).map_err(|_| Error::FailedToGetRandomBytes)?;
     Ok(bytes)
 }
@@ -92,7 +93,7 @@ macro_rules! ml_kem_group {
         impl $group {
             /// Server side: encapsulate to the client's encapsulation key.
             /// Returns (ciphertext, shared secret).
-            fn encapsulate(client_share: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Error> {
+            fn encapsulate(client_share: &[u8]) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), Error> {
                 if client_share.len() != $encap_key_len {
                     return Err(INVALID_KEY_SHARE);
                 }
@@ -103,8 +104,9 @@ macro_rules! ml_kem_group {
                 // generator is an error rather than a panic: `m` is 32 fresh random bytes,
                 // used once
                 let m = random_32()?;
-                let (ct, ss) = ek.encapsulate_deterministic(&(*m).into());
-                Ok((ct.to_vec(), ss.to_vec()))
+                let (ct, ss) = ek.encapsulate_deterministic((&*m).into());
+                let ss = Zeroizing::new(ss);
+                Ok((ct.to_vec(), Zeroizing::new(ss.to_vec())))
             }
 
             fn generate() -> Result<$active, Error> {
@@ -132,7 +134,7 @@ macro_rules! ml_kem_group {
                 Ok(CompletedKeyExchange {
                     group: self.name(),
                     pub_key: ct,
-                    secret: SharedSecret::from(ss),
+                    secret: SharedSecret::from(&ss[..]),
                 })
             }
 
@@ -155,21 +157,22 @@ macro_rules! ml_kem_group {
         }
 
         impl $active {
-            fn decapsulate(&self, ciphertext: &[u8]) -> Result<Vec<u8>, Error> {
+            fn decapsulate(&self, ciphertext: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
                 if ciphertext.len() != $ciphertext_len {
                     return Err(INVALID_KEY_SHARE);
                 }
-                let ss = self
-                    .dk
-                    .decapsulate_slice(ciphertext)
-                    .map_err(|_| INVALID_KEY_SHARE)?;
-                Ok(ss.to_vec())
+                let ss = Zeroizing::new(
+                    self.dk
+                        .decapsulate_slice(ciphertext)
+                        .map_err(|_| INVALID_KEY_SHARE)?,
+                );
+                Ok(Zeroizing::new(ss.to_vec()))
             }
         }
 
         impl ActiveKeyExchange for $active {
             fn complete(self: Box<Self>, peer_pub_key: &[u8]) -> Result<SharedSecret, Error> {
-                Ok(SharedSecret::from(self.decapsulate(peer_pub_key)?))
+                Ok(SharedSecret::from(&self.decapsulate(peer_pub_key)?[..]))
             }
 
             fn pub_key(&self) -> &[u8] {
@@ -220,7 +223,7 @@ trait EcdhCurve: Sized + Send + Sync + 'static {
     fn start() -> Result<Self, Error>;
     fn pub_key(&self) -> &[u8];
     /// The shared secret: the x-coordinate of the shared point (RFC 8446 section 7.4.2)
-    fn complete(&self, peer: &[u8]) -> Result<Vec<u8>, Error>;
+    fn complete(&self, peer: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error>;
 }
 
 macro_rules! ecdh_curve {
@@ -248,7 +251,7 @@ macro_rules! ecdh_curve {
                 &self.pub_key
             }
 
-            fn complete(&self, peer: &[u8]) -> Result<Vec<u8>, Error> {
+            fn complete(&self, peer: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
                 // TLS 1.3 requires the uncompressed point form (RFC 8446 section 4.2.8.2)
                 if peer.len() != Self::POINT_LEN || peer[0] != 0x04 {
                     return Err(INVALID_KEY_SHARE);
@@ -257,7 +260,7 @@ macro_rules! ecdh_curve {
                 let peer =
                     $krate::PublicKey::from_sec1_bytes(peer).map_err(|_| INVALID_KEY_SHARE)?;
                 let shared = self.secret.diffie_hellman(&peer);
-                Ok(shared.raw_secret_bytes().to_vec())
+                Ok(Zeroizing::new(shared.raw_secret_bytes().to_vec()))
             }
         }
     };
@@ -297,7 +300,7 @@ struct ActiveEcdh<C>(C);
 
 impl<C: EcdhCurve> ActiveKeyExchange for ActiveEcdh<C> {
     fn complete(self: Box<Self>, peer_pub_key: &[u8]) -> Result<SharedSecret, Error> {
-        Ok(SharedSecret::from(self.0.complete(peer_pub_key)?))
+        Ok(SharedSecret::from(&self.0.complete(peer_pub_key)?[..]))
     }
 
     fn pub_key(&self) -> &[u8] {
@@ -483,6 +486,8 @@ impl ActiveKeyExchange for ActiveX25519MlKem768 {
     }
 }
 
+/// `a || b`. The exact capacity means the bytes are never moved by a reallocation, so when
+/// this holds secrets, the `SharedSecret` that takes the `Vec` wipes the only copy.
 fn concat(a: &[u8], b: &[u8]) -> Vec<u8> {
     let mut v = Vec::with_capacity(a.len() + b.len());
     v.extend_from_slice(a);

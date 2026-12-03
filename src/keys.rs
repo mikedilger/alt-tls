@@ -165,10 +165,11 @@ impl SigningKey {
     /// The seed from which this signing key is derived. Keep it secret.
     pub fn seed(&self) -> Zeroizing<Vec<u8>> {
         match self {
-            SigningKey::Ed25519(k) => Zeroizing::new(k.to_bytes().to_vec()),
+            // `to_bytes()` returns the secret by value: wipe that copy too
+            SigningKey::Ed25519(k) => Zeroizing::new(Zeroizing::new(k.to_bytes()).to_vec()),
             SigningKey::MlDsa87(k) => Zeroizing::new(k.as_seed().to_vec()),
-            SigningKey::EcdsaP384(k) => Zeroizing::new(k.to_bytes().to_vec()),
-            SigningKey::EcdsaP521(k) => Zeroizing::new(k.to_bytes().to_vec()),
+            SigningKey::EcdsaP384(k) => Zeroizing::new(Zeroizing::new(k.to_bytes()).to_vec()),
+            SigningKey::EcdsaP521(k) => Zeroizing::new(Zeroizing::new(k.to_bytes()).to_vec()),
         }
     }
 

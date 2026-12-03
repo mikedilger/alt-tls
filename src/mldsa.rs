@@ -53,7 +53,7 @@ pub(crate) fn decode_pkcs8(der: &[u8]) -> Result<MlDsa87SigningKey, crate::Error
     // `to_expanded` is deprecated only to discourage storing keys in expanded form;
     // here it is just for the consistency check.
     #[allow(deprecated)]
-    let derived = key.expanded_key().to_expanded();
+    let derived = zeroize::Zeroizing::new(key.expanded_key().to_expanded());
     if derived.as_slice() != expanded {
         return Err(crate::Error::InvalidKey);
     }

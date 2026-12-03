@@ -51,6 +51,16 @@ pub enum InnerKey {
     Key256([u8; 32]),
 }
 
+impl Drop for InnerKey {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        match self {
+            InnerKey::Key128(k) => k.zeroize(),
+            InnerKey::Key256(k) => k.zeroize(),
+        }
+    }
+}
+
 impl AsRef<[u8]> for InnerKey {
     fn as_ref(&self) -> &[u8] {
         match self {
@@ -246,8 +256,8 @@ impl QuicHeaderKey {
                 use chacha20::cipher::{KeyIvInit, StreamCipher, StreamCipherSeek};
                 let block_counter = u32::from_le_bytes(sample[..4].try_into().unwrap());
                 let nonce: [u8; 12] = sample[4..16].try_into().unwrap();
-                let key: [u8; 32] = self.key.as_ref().try_into().unwrap();
-                let mut cipher = ChaCha20::new(&key.into(), &nonce.into());
+                let mut cipher = ChaCha20::new_from_slices(self.key.as_ref(), &nonce)
+                    .map_err(|_| Error::General("bad key length".into()))?;
                 cipher.seek(block_counter as u64 * 64); // block size is 64
                 cipher.apply_keystream(out.as_mut_slice());
             }

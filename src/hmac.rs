@@ -3,6 +3,7 @@ use alloc::boxed::Box;
 use hmac::{Hmac, KeyInit, Mac};
 use rustls::crypto as rc;
 use sha2::Digest;
+use zeroize::{Zeroize, Zeroizing};
 
 pub(crate) struct AltHmac(pub(crate) HashAlgorithm);
 
@@ -13,13 +14,13 @@ impl rc::hmac::Hmac for AltHmac {
                 if key.len() > 32 {
                     // If the key is longer than 32 bytes, hash it first and use the hash as
                     // the key
-                    let hash = blake3::Hasher::new().update(key).finalize();
+                    let hash = Zeroizing::new(blake3::Hasher::new().update(key).finalize());
                     Box::new(AltHmacKey::Blake3(Box::new(blake3::Hasher::new_keyed(
                         hash.as_bytes(),
                     ))))
                 } else {
                     // Otherwise use the key (zero-padded if less than 32 bytes)
-                    let mut nkey: [u8; 32] = [0; 32];
+                    let mut nkey = Zeroizing::new([0u8; 32]);
                     nkey[..key.len()].copy_from_slice(key);
                     Box::new(AltHmacKey::Blake3(Box::new(blake3::Hasher::new_keyed(
                         &nkey,
@@ -55,17 +56,29 @@ pub enum AltHmacKey {
     Sha512(hmac::Hmac<sha2::Sha512>),
 }
 
+// The `hmac` crate wipes its keys on drop (its `zeroize` feature); BLAKE3's keyed hasher
+// does not, so do it here
+impl Drop for AltHmacKey {
+    fn drop(&mut self) {
+        if let AltHmacKey::Blake3(hasher) = self {
+            hasher.zeroize();
+        }
+    }
+}
+
 impl rc::hmac::Key for AltHmacKey {
     fn sign_concat(&self, first: &[u8], middle: &[&[u8]], last: &[u8]) -> rc::hmac::Tag {
         match &self {
             AltHmacKey::Blake3(hasher) => {
-                let mut ctx = hasher.clone();
+                // The clone holds the key, and the tag may itself be a secret (HKDF)
+                let mut ctx = Zeroizing::new((**hasher).clone());
                 ctx.update(first);
                 for m in middle {
                     ctx.update(m);
                 }
                 ctx.update(last);
-                rc::hmac::Tag::new(&ctx.finalize().as_bytes()[..])
+                let tag = Zeroizing::new(ctx.finalize());
+                rc::hmac::Tag::new(&tag.as_bytes()[..])
             }
             AltHmacKey::Sha256(hmac) => {
                 let mut ctx = hmac.clone();
@@ -74,7 +87,7 @@ impl rc::hmac::Key for AltHmacKey {
                     ctx.update(m);
                 }
                 ctx.update(last);
-                rc::hmac::Tag::new(&ctx.finalize().into_bytes()[..])
+                rc::hmac::Tag::new(&Zeroizing::new(ctx.finalize().into_bytes())[..])
             }
             AltHmacKey::Sha384(hmac) => {
                 let mut ctx = hmac.clone();
@@ -83,7 +96,7 @@ impl rc::hmac::Key for AltHmacKey {
                     ctx.update(m);
                 }
                 ctx.update(last);
-                rc::hmac::Tag::new(&ctx.finalize().into_bytes()[..])
+                rc::hmac::Tag::new(&Zeroizing::new(ctx.finalize().into_bytes())[..])
             }
             AltHmacKey::Sha512(hmac) => {
                 let mut ctx = hmac.clone();
@@ -92,7 +105,7 @@ impl rc::hmac::Key for AltHmacKey {
                     ctx.update(m);
                 }
                 ctx.update(last);
-                rc::hmac::Tag::new(&ctx.finalize().into_bytes()[..])
+                rc::hmac::Tag::new(&Zeroizing::new(ctx.finalize().into_bytes())[..])
             }
         }
     }
