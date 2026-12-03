@@ -10,7 +10,7 @@ use rustls::crypto::cipher::{
 use rustls::{ConnectionTrafficSecrets, ContentType, ProtocolVersion};
 
 macro_rules! impl_gcm_tls13 {
-    ($name: ident, $aead: ty, $overhead: expr) => {
+    ($name: ident, $aead: ty, $overhead: expr, $secrets: ident) => {
         paste! {
             pub struct [<Tls13 $name>];
 
@@ -37,7 +37,7 @@ macro_rules! impl_gcm_tls13 {
                     key: AeadKey,
                     iv: cipher::Iv,
                 ) -> Result<ConnectionTrafficSecrets, cipher::UnsupportedOperationError> {
-                    Ok(ConnectionTrafficSecrets::Aes256Gcm { key, iv })
+                    Ok(ConnectionTrafficSecrets::$secrets { key, iv })
                 }
             }
 
@@ -86,5 +86,5 @@ macro_rules! impl_gcm_tls13 {
     };
 }
 
-impl_gcm_tls13! {Aes128Gcm, aes_gcm::Aes128Gcm, 16}
-impl_gcm_tls13! {Aes256Gcm, aes_gcm::Aes256Gcm, 16}
+impl_gcm_tls13! {Aes128Gcm, aes_gcm::Aes128Gcm, 16, Aes128Gcm}
+impl_gcm_tls13! {Aes256Gcm, aes_gcm::Aes256Gcm, 16, Aes256Gcm}
