@@ -145,9 +145,20 @@ $ RUST_LOG=rustls=trace SSLKEYLOGFILE=sslkeys-client.log cargo run --example cli
 ## HPKE
 
 HPKE [RFC 9180](https://www.rfc-editor.org/rfc/rfc9180.html) standardizes public key
-encryption. The `hpke` module provides a rustls HPKE provider backed by hpke-rs, with
-suites using the DHKEM(P-256) or DHKEM(X25519) KEMs, HKDF-SHA256, and AES-128-GCM,
-AES-256-GCM or ChaCha20-Poly1305. DHKEM_X25519_HKDF_SHA256_CHACHA20_POLY1305 looks nice.
+encryption. The `hpke` module provides a rustls HPKE provider backed by hpke-rs. Build a
+suite from any combination of:
+
+* KEM: DHKEM(P-256), DHKEM(P-384), DHKEM(X25519), or post-quantum ML-KEM-1024
+* KDF: HKDF-SHA256, HKDF-SHA384 or HKDF-SHA512
+* AEAD: AES-128-GCM, AES-256-GCM or ChaCha20-Poly1305
+
+```rust
+use alt_tls::hpke::{Aead, HpkeRs, Kdf, Kem};
+
+static MY_SUITE: HpkeRs = HpkeRs::new(Kem::MlKem1024, Kdf::HkdfSha384, Aead::Aes256Gcm);
+```
+
+A few common suites are also predefined, such as `DHKEM_X25519_HKDF_SHA256_CHACHA20_POLY1305`.
 
 What is an HPKE? It is a newly standardized way to send an encrypted message to someone
 when you just know their public key, adopted into TLS and elsewhere. Previously we had

@@ -26,7 +26,7 @@ hex = "0.4"
 hmac = "0.13"
 hpke-rs = "0.8"
 hpke-rs-crypto = "0.8"
-hpke-rs-rust-crypto = "0.8"
+hpke-rs-rust-crypto = { version = "0.8", features = [ "experimental" ] }  # ML-KEM HPKE is behind "experimental"
 paste = { version = "1.0", default-features = false }
 pkcs8 = "0.11"
 rand_core = "0.10"

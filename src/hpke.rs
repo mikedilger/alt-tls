@@ -9,15 +9,96 @@ use rustls::crypto::hpke::{
     EncapsulatedSecret, Hpke, HpkeOpener, HpkePrivateKey, HpkePublicKey, HpkeSealer, HpkeSuite,
 };
 use rustls::internal::msgs::enums::{
-    HpkeAead as HpkeAeadId, HpkeKdf as HpkeKdfId, HpkeKem as HpkeKemId, HpkeKem,
+    HpkeAead as HpkeAeadId, HpkeKdf as HpkeKdfId, HpkeKem as HpkeKemId,
 };
 use rustls::internal::msgs::handshake::HpkeSymmetricCipherSuite;
 use rustls::{Error, OtherError};
 
-/// All supported HPKE suites.
+/// An HPKE key encapsulation mechanism (KEM) supported by alt-tls
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kem {
+    /// DHKEM(P-256, HKDF-SHA256)
+    DhKemP256,
+    /// DHKEM(P-384, HKDF-SHA384)
+    DhKemP384,
+    /// DHKEM(X25519, HKDF-SHA256)
+    DhKemX25519,
+    /// ML-KEM-1024 (FIPS 203), per draft-ietf-hpke-pq (post-quantum)
+    MlKem1024,
+}
+
+impl Kem {
+    /// All supported KEMs
+    pub const ALL: [Kem; 4] = [
+        Kem::DhKemP256,
+        Kem::DhKemP384,
+        Kem::DhKemX25519,
+        Kem::MlKem1024,
+    ];
+
+    const fn id(self) -> HpkeKemId {
+        match self {
+            Kem::DhKemP256 => HpkeKemId::DHKEM_P256_HKDF_SHA256,
+            Kem::DhKemP384 => HpkeKemId::DHKEM_P384_HKDF_SHA384,
+            Kem::DhKemX25519 => HpkeKemId::DHKEM_X25519_HKDF_SHA256,
+            // rustls 0.23 does not name the ML-KEM KEMs
+            Kem::MlKem1024 => HpkeKemId::Unknown(0x0042),
+        }
+    }
+}
+
+/// An HPKE key derivation function (KDF) supported by alt-tls
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kdf {
+    /// HKDF-SHA256
+    HkdfSha256,
+    /// HKDF-SHA384
+    HkdfSha384,
+    /// HKDF-SHA512
+    HkdfSha512,
+}
+
+impl Kdf {
+    /// All supported KDFs
+    pub const ALL: [Kdf; 3] = [Kdf::HkdfSha256, Kdf::HkdfSha384, Kdf::HkdfSha512];
+
+    const fn id(self) -> HpkeKdfId {
+        match self {
+            Kdf::HkdfSha256 => HpkeKdfId::HKDF_SHA256,
+            Kdf::HkdfSha384 => HpkeKdfId::HKDF_SHA384,
+            Kdf::HkdfSha512 => HpkeKdfId::HKDF_SHA512,
+        }
+    }
+}
+
+/// An HPKE AEAD supported by alt-tls
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Aead {
+    /// AES-128-GCM
+    Aes128Gcm,
+    /// AES-256-GCM
+    Aes256Gcm,
+    /// ChaCha20-Poly1305
+    ChaCha20Poly1305,
+}
+
+impl Aead {
+    /// All supported AEADs
+    pub const ALL: [Aead; 3] = [Aead::Aes128Gcm, Aead::Aes256Gcm, Aead::ChaCha20Poly1305];
+
+    const fn id(self) -> HpkeAeadId {
+        match self {
+            Aead::Aes128Gcm => HpkeAeadId::AES_128_GCM,
+            Aead::Aes256Gcm => HpkeAeadId::AES_256_GCM,
+            Aead::ChaCha20Poly1305 => HpkeAeadId::CHACHA20_POLY_1305,
+        }
+    }
+}
+
+/// A selection of predefined HPKE suites. Any combination of [`Kem`], [`Kdf`] and
+/// [`Aead`] is supported: build others with [`HpkeRs::new`].
 ///
-/// Note: hpke-rs w/ rust-crypto supports the P-384 DH KEM (not yet offered here),
-/// but not the P-521 DH KEM.
+/// Note: hpke-rs w/ rust-crypto does not support the P-521 or X448 DH KEMs.
 pub static ALL_SUPPORTED_SUITES: &[&dyn Hpke] = &[
     DHKEM_P256_HKDF_SHA256_AES_128,
     DHKEM_P256_HKDF_SHA256_AES_256,
@@ -27,61 +108,51 @@ pub static ALL_SUPPORTED_SUITES: &[&dyn Hpke] = &[
     DHKEM_X25519_HKDF_SHA256_CHACHA20_POLY1305,
 ];
 
-pub static DHKEM_P256_HKDF_SHA256_AES_128: &HpkeRs = &HpkeRs(HpkeSuite {
-    kem: HpkeKemId::DHKEM_P256_HKDF_SHA256,
-    sym: HpkeSymmetricCipherSuite {
-        kdf_id: HpkeKdfId::HKDF_SHA256,
-        aead_id: HpkeAeadId::AES_128_GCM,
-    },
-});
+pub static DHKEM_P256_HKDF_SHA256_AES_128: &HpkeRs =
+    &HpkeRs::new(Kem::DhKemP256, Kdf::HkdfSha256, Aead::Aes128Gcm);
 
-pub static DHKEM_P256_HKDF_SHA256_AES_256: &HpkeRs = &HpkeRs(HpkeSuite {
-    kem: HpkeKemId::DHKEM_P256_HKDF_SHA256,
-    sym: HpkeSymmetricCipherSuite {
-        kdf_id: HpkeKdfId::HKDF_SHA256,
-        aead_id: HpkeAeadId::AES_256_GCM,
-    },
-});
+pub static DHKEM_P256_HKDF_SHA256_AES_256: &HpkeRs =
+    &HpkeRs::new(Kem::DhKemP256, Kdf::HkdfSha256, Aead::Aes256Gcm);
 
-pub static DHKEM_P256_HKDF_SHA256_CHACHA20_POLY1305: &HpkeRs = &HpkeRs(HpkeSuite {
-    kem: HpkeKemId::DHKEM_P256_HKDF_SHA256,
-    sym: HpkeSymmetricCipherSuite {
-        kdf_id: HpkeKdfId::HKDF_SHA256,
-        aead_id: HpkeAeadId::CHACHA20_POLY_1305,
-    },
-});
+pub static DHKEM_P256_HKDF_SHA256_CHACHA20_POLY1305: &HpkeRs =
+    &HpkeRs::new(Kem::DhKemP256, Kdf::HkdfSha256, Aead::ChaCha20Poly1305);
 
-pub static DHKEM_X25519_HKDF_SHA256_AES_128: &HpkeRs = &HpkeRs(HpkeSuite {
-    kem: HpkeKemId::DHKEM_X25519_HKDF_SHA256,
-    sym: HpkeSymmetricCipherSuite {
-        kdf_id: HpkeKdfId::HKDF_SHA256,
-        aead_id: HpkeAeadId::AES_128_GCM,
-    },
-});
+pub static DHKEM_X25519_HKDF_SHA256_AES_128: &HpkeRs =
+    &HpkeRs::new(Kem::DhKemX25519, Kdf::HkdfSha256, Aead::Aes128Gcm);
 
-pub static DHKEM_X25519_HKDF_SHA256_AES_256: &HpkeRs = &HpkeRs(HpkeSuite {
-    kem: HpkeKemId::DHKEM_X25519_HKDF_SHA256,
-    sym: HpkeSymmetricCipherSuite {
-        kdf_id: HpkeKdfId::HKDF_SHA256,
-        aead_id: HpkeAeadId::AES_256_GCM,
-    },
-});
+pub static DHKEM_X25519_HKDF_SHA256_AES_256: &HpkeRs =
+    &HpkeRs::new(Kem::DhKemX25519, Kdf::HkdfSha256, Aead::Aes256Gcm);
 
-pub static DHKEM_X25519_HKDF_SHA256_CHACHA20_POLY1305: &HpkeRs = &HpkeRs(HpkeSuite {
-    kem: HpkeKemId::DHKEM_X25519_HKDF_SHA256,
-    sym: HpkeSymmetricCipherSuite {
-        kdf_id: HpkeKdfId::HKDF_SHA256,
-        aead_id: HpkeAeadId::CHACHA20_POLY_1305,
-    },
-});
+pub static DHKEM_X25519_HKDF_SHA256_CHACHA20_POLY1305: &HpkeRs =
+    &HpkeRs::new(Kem::DhKemX25519, Kdf::HkdfSha256, Aead::ChaCha20Poly1305);
 
 /// A HPKE suite backed by the [hpke-rs] crate and its rust-crypto cryptography provider.
 ///
 /// [hpke-rs]: https://github.com/franziskuskiefer/hpke-rs
-#[derive(Debug)]
+///
+/// Build one from any combination of [`Kem`], [`Kdf`] and [`Aead`] with [`HpkeRs::new`].
+/// It is a `const fn`, so suites can also be `static`s (as rustls ECH configuration needs):
+///
+/// ```
+/// use alt_tls::hpke::{Aead, HpkeRs, Kdf, Kem};
+///
+/// static MY_SUITE: HpkeRs = HpkeRs::new(Kem::MlKem1024, Kdf::HkdfSha384, Aead::Aes256Gcm);
+/// ```
+#[derive(Debug, Clone, Copy)]
 pub struct HpkeRs(HpkeSuite);
 
 impl HpkeRs {
+    /// An HPKE suite with this KEM, KDF and AEAD
+    pub const fn new(kem: Kem, kdf: Kdf, aead: Aead) -> HpkeRs {
+        HpkeRs(HpkeSuite {
+            kem: kem.id(),
+            sym: HpkeSymmetricCipherSuite {
+                kdf_id: kdf.id(),
+                aead_id: aead.id(),
+            },
+        })
+    }
+
     fn start(&self) -> Result<hpke_rs::Hpke<HpkeRustCrypto>, Error> {
         Ok(hpke_rs::Hpke::new(
             hpke_rs::Mode::Base,
@@ -163,14 +234,7 @@ impl Hpke for HpkeRs {
     }
 
     fn generate_key_pair(&self) -> Result<(HpkePublicKey, HpkePrivateKey), Error> {
-        let kem_algorithm = match self.0.kem {
-            HpkeKem::DHKEM_P256_HKDF_SHA256 => KemAlgorithm::DhKemP256,
-            HpkeKem::DHKEM_X25519_HKDF_SHA256 => KemAlgorithm::DhKem25519,
-            _ => {
-                // Safety: we don't expose HpkeRs static instances for unsupported algorithms.
-                unimplemented!()
-            }
-        };
+        let kem_algorithm = KemAlgorithm::try_from(u16::from(self.0.kem)).map_err(other_err)?;
 
         let mut prng = HpkeRustCrypto::try_prng().map_err(other_err)?;
         let (public_key, secret_key) =
@@ -222,9 +286,38 @@ mod tests {
 
     use super::*;
 
+    /// Every combination of supported KEM, KDF and AEAD
+    fn all_suites() -> Vec<HpkeRs> {
+        let mut suites = Vec::new();
+        for kem in Kem::ALL {
+            for kdf in Kdf::ALL {
+                for aead in Aead::ALL {
+                    suites.push(HpkeRs::new(kem, kdf, aead));
+                }
+            }
+        }
+        suites
+    }
+
+    #[test]
+    fn test_suite_ids() {
+        let suite = HpkeRs::new(Kem::MlKem1024, Kdf::HkdfSha512, Aead::ChaCha20Poly1305).suite();
+        assert_eq!(u16::from(suite.kem), 0x0042);
+        assert_eq!(u16::from(suite.sym.kdf_id), 0x0003);
+        assert_eq!(u16::from(suite.sym.aead_id), 0x0003);
+
+        // ML-KEM-1024 encapsulation keys are 1568 bytes
+        let (pk, _sk) = HpkeRs::new(Kem::MlKem1024, Kdf::HkdfSha384, Aead::Aes256Gcm)
+            .generate_key_pair()
+            .unwrap();
+        assert_eq!(pk.0.len(), 1568);
+    }
+
     #[test]
     fn smoke_test() {
-        for suite in ALL_SUPPORTED_SUITES {
+        let suites = all_suites();
+        assert_eq!(suites.len(), 36);
+        for suite in &suites {
             _ = format!("{suite:?}"); // HpkeRs suites should be Debug.
 
             // We should be able to generate a random keypair.
@@ -280,6 +373,6 @@ mod tests {
     #[test]
     fn test_fips() {
         // None of the rust-crypto backed hpke-rs suites should be considered FIPS approved.
-        assert!(ALL_SUPPORTED_SUITES.iter().all(|suite| !suite.fips()));
+        assert!(all_suites().iter().all(|suite| !suite.fips()));
     }
 }
