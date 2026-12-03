@@ -5,7 +5,9 @@ use rustls::crypto;
 use rustls::ffdhe_groups::FfdheGroup;
 
 pub struct KeyExchange {
-    priv_key: x25519_dalek::EphemeralSecret,
+    // A `StaticSecret` only because it can be built from bytes we drew ourselves (so that
+    // a failing random number generator is an error, not a panic). It is used once.
+    priv_key: x25519_dalek::StaticSecret,
     pub_key: x25519_dalek::PublicKey,
 }
 
@@ -47,9 +49,9 @@ struct X25519Group;
 
 impl crypto::SupportedKxGroup for X25519Group {
     fn start(&self) -> Result<Box<dyn crypto::ActiveKeyExchange>, rustls::Error> {
-        let priv_key = x25519_dalek::EphemeralSecret::random_from_rng(&mut rand_core::UnwrapErr(
-            getrandom::SysRng,
-        ));
+        let mut bytes = zeroize::Zeroizing::new([0u8; 32]);
+        crate::fill_random(&mut *bytes).map_err(|_| rustls::Error::FailedToGetRandomBytes)?;
+        let priv_key = x25519_dalek::StaticSecret::from(*bytes);
         Ok(Box::new(KeyExchange {
             pub_key: (&priv_key).into(),
             priv_key,

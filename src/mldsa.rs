@@ -115,12 +115,12 @@ impl SigningKey for MlDsa87Signer {
 
 impl Signer for MlDsa87Signer {
     fn sign(&self, message: &[u8]) -> Result<Vec<u8>, rustls::Error> {
-        // Hedged (randomized) signing, the FIPS 204 default
-        let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
+        // Hedged (randomized) signing, the FIPS 204 default. A failing random number
+        // generator is an error, not a panic.
         let sig = self
             .0
             .expanded_key()
-            .sign_randomized(message, TLS_CONTEXT, &mut rng)
+            .sign_randomized(message, TLS_CONTEXT, &mut getrandom::SysRng)
             .map_err(|_| rustls::Error::General("ML-DSA-87 signing failed".to_string()))?;
         Ok(sig.encode().to_vec())
     }

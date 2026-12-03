@@ -13,7 +13,8 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use ml_kem::kem::{Decapsulate, Encapsulate, Kem, KeyExport, TryKeyInit};
+use crypto_common::Generate;
+use ml_kem::kem::{Decapsulate, KeyExport, TryKeyInit};
 use rustls::crypto::{ActiveKeyExchange, CompletedKeyExchange, SharedSecret, SupportedKxGroup};
 use rustls::ffdhe_groups::FfdheGroup;
 use rustls::{Error, NamedGroup, PeerMisbehaved, ProtocolVersion};
@@ -69,8 +70,11 @@ pub static SECP384R1: &dyn SupportedKxGroup = &EcdhGroup::<P384>(core::marker::P
 /// Classical P-521 ECDHE (secp521r1; not post-quantum).
 pub static SECP521R1: &dyn SupportedKxGroup = &EcdhGroup::<P521>(core::marker::PhantomData);
 
-fn rng() -> rand_core::UnwrapErr<getrandom::SysRng> {
-    rand_core::UnwrapErr(getrandom::SysRng)
+/// 32 bytes from the operating system, or an error (never a panic) if it has none to give
+fn random_32() -> Result<zeroize::Zeroizing<[u8; 32]>, Error> {
+    let mut bytes = zeroize::Zeroizing::new([0u8; 32]);
+    crate::fill_random(&mut *bytes).map_err(|_| Error::FailedToGetRandomBytes)?;
+    Ok(bytes)
 }
 
 // ---------------------------------------------------------------------------
@@ -95,22 +99,29 @@ macro_rules! ml_kem_group {
                 // TryKeyInit performs the FIPS 203 encapsulation key modulus check
                 let ek = ml_kem::$module::EncapsulationKey::new_from_slice(client_share)
                     .map_err(|_| INVALID_KEY_SHARE)?;
-                let (ct, ss) = ek.encapsulate_with_rng(&mut rng());
+                // This is `encapsulate_with_rng`, except that a failing random number
+                // generator is an error rather than a panic: `m` is 32 fresh random bytes,
+                // used once
+                let m = random_32()?;
+                let (ct, ss) = ek.encapsulate_deterministic(&(*m).into());
                 Ok((ct.to_vec(), ss.to_vec()))
             }
 
-            fn generate() -> $active {
-                let (dk, ek) = ml_kem::$kem::generate_keypair_from_rng(&mut rng());
-                $active {
-                    pub_key: ek.to_bytes().to_vec(),
+            fn generate() -> Result<$active, Error> {
+                let dk = <ml_kem::$module::DecapsulationKey as Generate>::try_generate_from_rng(
+                    &mut getrandom::SysRng,
+                )
+                .map_err(|_| Error::FailedToGetRandomBytes)?;
+                Ok($active {
+                    pub_key: dk.encapsulation_key().to_bytes().to_vec(),
                     dk,
-                }
+                })
             }
         }
 
         impl SupportedKxGroup for $group {
             fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, Error> {
-                Ok(Box::new(Self::generate()))
+                Ok(Box::new(Self::generate()?))
             }
 
             fn start_and_complete(
@@ -312,7 +323,7 @@ struct Secp384r1MlKem1024Group;
 impl SupportedKxGroup for Secp384r1MlKem1024Group {
     fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, Error> {
         let ecdh = P384::start()?;
-        let mlkem = MlKem1024Group::generate();
+        let mlkem = MlKem1024Group::generate()?;
         let mut pub_key = Vec::with_capacity(SECP384R1_POINT_LEN + MLKEM1024_ENCAP_KEY_LEN);
         pub_key.extend_from_slice(&ecdh.pub_key);
         pub_key.extend_from_slice(&mlkem.pub_key);
@@ -398,7 +409,7 @@ struct X25519MlKem768Group;
 
 impl SupportedKxGroup for X25519MlKem768Group {
     fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, Error> {
-        let mlkem = MlKem768Group::generate();
+        let mlkem = MlKem768Group::generate()?;
         let x25519 = X25519.start()?;
         let pub_key = concat(&mlkem.pub_key, x25519.pub_key());
         Ok(Box::new(ActiveX25519MlKem768 {

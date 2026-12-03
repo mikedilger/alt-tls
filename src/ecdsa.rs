@@ -56,11 +56,11 @@ macro_rules! ecdsa_scheme {
         impl Signer for $signer {
             fn sign(&self, message: &[u8]) -> Result<Vec<u8>, rustls::Error> {
                 use $krate::ecdsa::signature::RandomizedSigner;
-                // Hedged signing: RFC 6979 deterministic nonces with added randomness
-                let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
+                // Hedged signing: RFC 6979 deterministic nonces with added randomness.
+                // A failing random number generator is an error, not a panic.
                 let sig: $krate::ecdsa::DerSignature = self
                     .0
-                    .try_sign_with_rng(&mut rng, message)
+                    .try_sign_with_rng(&mut getrandom::SysRng, message)
                     .map_err(|e| rustls::Error::General(format!("ECDSA signing failed: {e}")))?;
                 Ok(sig.as_bytes().to_vec())
             }
