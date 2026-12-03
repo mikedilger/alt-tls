@@ -15,6 +15,9 @@ pub enum Error {
     UnsupportedAlgorithm,
     /// The key material is invalid (e.g. the wrong length)
     InvalidKey,
+    /// A [`crate::Policy`] has no cipher suites, key exchange groups or signature
+    /// algorithms
+    EmptyPolicy,
 }
 
 impl core::error::Error for Error {
@@ -26,7 +29,10 @@ impl core::error::Error for Error {
             Error::Rustls(e) => Some(e),
             #[cfg(not(feature = "std"))]
             Error::Rustls(_) => None,
-            Error::Random | Error::UnsupportedAlgorithm | Error::InvalidKey => None,
+            Error::Random
+            | Error::UnsupportedAlgorithm
+            | Error::InvalidKey
+            | Error::EmptyPolicy => None,
         }
     }
 }
@@ -40,6 +46,10 @@ impl fmt::Display for Error {
             Error::Random => write!(f, "random number generator failure"),
             Error::UnsupportedAlgorithm => write!(f, "unsupported key algorithm"),
             Error::InvalidKey => write!(f, "invalid key"),
+            Error::EmptyPolicy => write!(
+                f,
+                "policy needs at least one cipher suite, key exchange group and signature algorithm"
+            ),
         }
     }
 }

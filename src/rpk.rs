@@ -11,12 +11,12 @@ use rustls::pki_types::{CertificateDer, ServerName, SubjectPublicKeyInfoDer, Uni
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::{
     CertificateError, DigitallySignedStruct, DistinguishedName, Error, PeerIncompatible,
-    SignatureScheme,
+    PeerMisbehaved, SignatureScheme,
 };
 
 use crate::{SignatureAlgorithm, VerifyingKey};
 
-/// Verifies peers that authenticate with an RFC 7250 raw Ed25519 public key.
+/// Verifies peers that authenticate with an RFC 7250 raw public key.
 ///
 /// Use [`RawPublicKeyVerifier::only`] to accept only specific, known peer keys
 /// (the normal case), or [`RawPublicKeyVerifier::any`] to accept any key that
@@ -25,28 +25,55 @@ use crate::{SignatureAlgorithm, VerifyingKey};
 ///
 /// Used as a client certificate verifier, `only` makes client authentication
 /// mandatory and `any` makes it optional.
+///
+/// By default every [`SignatureAlgorithm`] is accepted. [`crate::Policy`] restricts this to
+/// its signature algorithms; if you build rustls configs yourself, use
+/// [`RawPublicKeyVerifier::with_signature_algorithms`].
 #[derive(Debug, Clone)]
 pub struct RawPublicKeyVerifier {
     allowed: Option<Vec<SubjectPublicKeyInfoDer<'static>>>,
+    algorithms: Vec<SignatureAlgorithm>,
 }
 
 impl RawPublicKeyVerifier {
     /// Accept any peer key (the peer must still prove possession of the private key)
     pub fn any() -> Self {
-        RawPublicKeyVerifier { allowed: None }
+        RawPublicKeyVerifier {
+            allowed: None,
+            algorithms: SignatureAlgorithm::ALL.to_vec(),
+        }
     }
 
     /// Accept only peers presenting one of these keys
     pub fn only(keys: impl IntoIterator<Item = VerifyingKey>) -> Self {
         RawPublicKeyVerifier {
             allowed: Some(keys.into_iter().map(|k| k.to_spki()).collect()),
+            algorithms: SignatureAlgorithm::ALL.to_vec(),
         }
     }
 
+    /// Accept only peer keys of these signature algorithms
+    pub fn with_signature_algorithms(
+        mut self,
+        algorithms: impl IntoIterator<Item = SignatureAlgorithm>,
+    ) -> Self {
+        self.algorithms = algorithms.into_iter().collect();
+        self
+    }
+
+    fn schemes(&self) -> Vec<SignatureScheme> {
+        self.algorithms.iter().map(|a| a.scheme()).collect()
+    }
+
     fn check_key(&self, end_entity: &CertificateDer<'_>) -> Result<(), Error> {
-        // Always require that the SPKI is a well-formed Ed25519 key
-        VerifyingKey::from_spki(end_entity.as_ref())
+        // Always require that the SPKI is a well-formed key of an accepted algorithm
+        let key = VerifyingKey::from_spki(end_entity.as_ref())
             .map_err(|_| Error::InvalidCertificate(CertificateError::BadEncoding))?;
+        if !self.algorithms.contains(&key.algorithm()) {
+            return Err(Error::InvalidCertificate(
+                CertificateError::ApplicationVerificationFailure,
+            ));
+        }
 
         match &self.allowed {
             None => Ok(()),
@@ -59,10 +86,15 @@ impl RawPublicKeyVerifier {
     }
 
     fn verify_signature(
+        &self,
         message: &[u8],
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, Error> {
+        // rustls already requires the scheme to be one we advertised; check anyway
+        if !self.schemes().contains(&dss.scheme) {
+            return Err(PeerMisbehaved::SignedHandshakeWithUnadvertisedSigScheme.into());
+        }
         rustls::crypto::verify_tls13_signature_with_raw_key(
             message,
             &SubjectPublicKeyInfoDer::from(cert.as_ref()),
@@ -105,11 +137,11 @@ impl ServerCertVerifier for RawPublicKeyVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, Error> {
-        Self::verify_signature(message, cert, dss)
+        self.verify_signature(message, cert, dss)
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        SignatureAlgorithm::ALL.iter().map(|a| a.scheme()).collect()
+        self.schemes()
     }
 
     fn requires_raw_public_keys(&self) -> bool {
@@ -147,11 +179,11 @@ impl ClientCertVerifier for RawPublicKeyVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, Error> {
-        Self::verify_signature(message, cert, dss)
+        self.verify_signature(message, cert, dss)
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        SignatureAlgorithm::ALL.iter().map(|a| a.scheme()).collect()
+        self.schemes()
     }
 
     fn offer_client_auth(&self) -> bool {

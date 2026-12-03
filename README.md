@@ -39,8 +39,30 @@ no identity of its own passes `None` to `client_config()`.
 
 The server name passed to `rustls::ClientConnection::new` is not used for authentication.
 
-Use `configured_provider()` and the `*_with_provider` config functions to restrict the
-cipher suites or key exchange groups.
+### Choosing algorithms
+
+`server_config()` and `client_config()` use everything alt-tls supports. To choose the
+algorithms you trust, start from `Policy::all()` and narrow it down. Cipher suites and key
+exchange groups are in preference order:
+
+```rust
+use alt_tls::{Policy, SignatureAlgorithm, kx};
+
+// Post-quantum only
+let policy = Policy::all()
+    .with_cipher_suites([alt_tls::TLS13_AES_256_GCM_SHA384])
+    .with_kx_groups([kx::MLKEM1024, kx::SECP384R1MLKEM1024])
+    .with_signature_algorithms([SignatureAlgorithm::MlDsa87]);
+
+let server_config = policy.server_config(&server_key, verifier)?;
+```
+
+The signature algorithms restrict the peer keys you accept (a peer key of any other algorithm
+is rejected, even if pinned), not your own key. When client authentication is optional
+(`RawPublicKeyVerifier::any()`), a client whose key the server does not accept connects
+unauthenticated. `Policy::provider()` gives a rustls `CryptoProvider` if you build rustls
+configs yourself; then also restrict your verifier with
+`RawPublicKeyVerifier::with_signature_algorithms()`.
 
 ## Identity Management
 

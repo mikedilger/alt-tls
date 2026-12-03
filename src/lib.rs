@@ -12,6 +12,8 @@
 //!   non-standard), `TLS13_CHACHA20_POLY1305_SHA256`, `TLS13_AES_256_GCM_SHA384`,
 //!   `TLS13_AES_128_GCM_SHA256`
 //!
+//! All of these are used by default. Choose the ones you trust with a [`Policy`].
+//!
 //! See [`server_config`] and [`client_config`] for the quickest way to get going:
 //!
 //! ```
@@ -62,6 +64,8 @@ mod mldsa;
 pub use keys::{SignatureAlgorithm, SigningKey, VerifyingKey};
 pub use mldsa::{MlDsa87Signer, MlDsa87Verifier};
 pub mod kx;
+mod policy;
+pub use policy::Policy;
 mod quic;
 mod rpk;
 pub use rpk::RawPublicKeyVerifier;
@@ -73,15 +77,9 @@ mod x25519;
 mod test;
 
 use rustls::SignatureScheme;
-#[cfg(feature = "std")]
-use rustls::client::AlwaysResolvesClientRawPublicKeys;
 use rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-#[cfg(feature = "std")]
-use rustls::server::AlwaysResolvesServerRawPublicKeys;
 use rustls::sign::CertifiedKey;
-#[cfg(feature = "std")]
-use rustls::{ClientConfig, ServerConfig};
 pub use zeroize::Zeroizing;
 
 /// A rustls `CertifiedKey` presenting `key` as an RFC 7250 raw public key
@@ -102,85 +100,28 @@ pub fn peer_public_key(conn: &rustls::CommonState) -> Option<VerifyingKey> {
 #[cfg(feature = "std")]
 /// A TLS 1.3 server config that authenticates with `identity` and verifies
 /// clients with `clients` (use [`RawPublicKeyVerifier::any`] to make client auth optional).
+///
+/// This uses [`Policy::all`]; see [`Policy::server_config`] to choose algorithms.
 pub fn server_config(
     identity: &SigningKey,
     clients: RawPublicKeyVerifier,
-) -> Result<ServerConfig, Error> {
-    server_config_with_provider(provider(), identity, clients)
-}
-
-#[cfg(feature = "std")]
-/// Like [`server_config`], with a custom provider (e.g. from [`configured_provider`])
-pub fn server_config_with_provider(
-    provider: CryptoProvider,
-    identity: &SigningKey,
-    clients: RawPublicKeyVerifier,
-) -> Result<ServerConfig, Error> {
-    Ok(ServerConfig::builder_with_provider(Arc::new(provider))
-        .with_protocol_versions(&[&rustls::version::TLS13])?
-        .with_client_cert_verifier(clients.into_arc())
-        .with_cert_resolver(Arc::new(AlwaysResolvesServerRawPublicKeys::new(
-            certified_key(identity),
-        ))))
+) -> Result<rustls::ServerConfig, Error> {
+    Policy::all().server_config(identity, clients)
 }
 
 #[cfg(feature = "std")]
 /// A TLS 1.3 client config that verifies the server with `server` (normally
 /// `RawPublicKeyVerifier::only([server_key])`) and optionally authenticates as `identity`.
+///
+/// This uses [`Policy::all`]; see [`Policy::client_config`] to choose algorithms.
 pub fn client_config(
     identity: Option<&SigningKey>,
     server: RawPublicKeyVerifier,
-) -> Result<ClientConfig, Error> {
-    client_config_with_provider(provider(), identity, server)
+) -> Result<rustls::ClientConfig, Error> {
+    Policy::all().client_config(identity, server)
 }
 
-#[cfg(feature = "std")]
-/// Like [`client_config`], with a custom provider (e.g. from [`configured_provider`])
-pub fn client_config_with_provider(
-    provider: CryptoProvider,
-    identity: Option<&SigningKey>,
-    server: RawPublicKeyVerifier,
-) -> Result<ClientConfig, Error> {
-    let builder = ClientConfig::builder_with_provider(Arc::new(provider))
-        .with_protocol_versions(&[&rustls::version::TLS13])?
-        .dangerous()
-        .with_custom_certificate_verifier(server.into_arc());
-    Ok(match identity {
-        Some(key) => builder.with_client_cert_resolver(Arc::new(
-            AlwaysResolvesClientRawPublicKeys::new(certified_key(key)),
-        )),
-        // Not `with_no_client_auth()`: we must still advertise RFC 7250 support,
-        // or a raw-public-key-only server rejects the ClientHello
-        None => builder.with_client_cert_resolver(Arc::new(NoClientRawPublicKey)),
-    })
-}
-
-/// Advertises raw public key client authentication but has no key to present
-#[cfg(feature = "std")]
-#[derive(Debug)]
-struct NoClientRawPublicKey;
-
-#[cfg(feature = "std")]
-impl rustls::client::ResolvesClientCert for NoClientRawPublicKey {
-    fn resolve(
-        &self,
-        _root_hint_subjects: &[&[u8]],
-        _sigschemes: &[SignatureScheme],
-    ) -> Option<Arc<CertifiedKey>> {
-        None
-    }
-
-    fn only_raw_public_keys(&self) -> bool {
-        true
-    }
-
-    fn has_certs(&self) -> bool {
-        false
-    }
-}
-
-/// This supplies a rustls `CryptoProvider` that works with a very restricted
-/// configuration:
+/// A rustls `CryptoProvider` with everything alt-tls supports ([`Policy::all`]):
 ///
 /// * TLS is 1.3 only
 /// * Key exchange is ML-KEM-1024, SecP384r1MLKEM1024, P-521, P-384 or X25519 (see [`kx`])
@@ -193,32 +134,10 @@ impl rustls::client::ResolvesClientCert for NoClientRawPublicKey {
 ///     * TLS13_CHACHA20_POLY1305_SHA256
 ///     * TLS13_AES_256_GCM_SHA384
 ///     * TLS13_AES_128_GCM_SHA256
-pub fn provider() -> CryptoProvider {
-    CryptoProvider {
-        cipher_suites: ALL_CIPHER_SUITES.to_vec(),
-        kx_groups: kx::ALL_KX_GROUPS.to_vec(),
-        signature_verification_algorithms: SUPPORTED_ALGORITHMS,
-        secure_random: &Provider,
-        key_provider: &Provider,
-    }
-}
-
-/// This supplies a rustls `CryptoProvider` that works with a very restricted
-/// configuration, and lets you specify your preferred cipher suites:
 ///
-/// * TLS is 1.3 only
-/// * Signature algorithms/schemes are Ed25519, ML-DSA-87, ECDSA P-384/SHA-384 and
-///   ECDSA P-521/SHA-512
-pub fn configured_provider(
-    cipher_suites: vec::Vec<rustls::SupportedCipherSuite>,
-) -> CryptoProvider {
-    CryptoProvider {
-        cipher_suites,
-        kx_groups: kx::ALL_KX_GROUPS.to_vec(),
-        signature_verification_algorithms: SUPPORTED_ALGORITHMS,
-        secure_random: &Provider,
-        key_provider: &Provider,
-    }
+/// See [`Policy::provider`] to choose algorithms.
+pub fn provider() -> CryptoProvider {
+    Policy::all().provider()
 }
 
 pub const SUPPORTED_ALGORITHMS: WebPkiSupportedAlgorithms = WebPkiSupportedAlgorithms {
@@ -243,7 +162,7 @@ pub const SUPPORTED_ALGORITHMS: WebPkiSupportedAlgorithms = WebPkiSupportedAlgor
 };
 
 #[derive(Debug)]
-struct Provider;
+pub(crate) struct Provider;
 
 pub static ALL_CIPHER_SUITES: &[rustls::SupportedCipherSuite] = &[
     tls13::TLS13_CHACHA20_POLY1305_BLAKE3,

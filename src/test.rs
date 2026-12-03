@@ -277,6 +277,153 @@ fn test_signature_algorithm_pairs() {
 }
 
 #[test]
+fn test_policy_suites_and_groups() {
+    let server_key = generate_signing_key();
+    let client_key = generate_signing_key();
+    let client_policy = crate::Policy::all()
+        .with_cipher_suites([crate::TLS13_AES_256_GCM_SHA384])
+        .with_kx_groups([crate::kx::SECP384R1]);
+
+    // The client's restrictions are what gets negotiated with a permissive server
+    let (_server, client) = handshake(
+        server_config(&server_key, RawPublicKeyVerifier::any()),
+        Arc::new(
+            client_policy
+                .client_config(
+                    Some(&client_key),
+                    RawPublicKeyVerifier::only([server_key.verifying_key()]),
+                )
+                .unwrap(),
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        client.negotiated_cipher_suite().map(|s| s.suite()),
+        Some(rustls::CipherSuite::TLS13_AES_256_GCM_SHA384)
+    );
+    assert_eq!(
+        client.negotiated_key_exchange_group().map(|g| g.name()),
+        Some(rustls::NamedGroup::secp384r1)
+    );
+
+    // Nothing in common: no handshake
+    let server_policy = crate::Policy::all().with_kx_groups([crate::kx::MLKEM1024]);
+    assert!(
+        handshake(
+            Arc::new(
+                server_policy
+                    .server_config(&server_key, RawPublicKeyVerifier::any())
+                    .unwrap()
+            ),
+            Arc::new(
+                client_policy
+                    .client_config(
+                        Some(&client_key),
+                        RawPublicKeyVerifier::only([server_key.verifying_key()]),
+                    )
+                    .unwrap(),
+            ),
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn test_policy_signature_algorithms() {
+    use crate::Policy;
+    let mldsa_only = Policy::all().with_signature_algorithms([SignatureAlgorithm::MlDsa87]);
+    let ed25519_server = generate_signing_key();
+    let ed25519_client = generate_signing_key();
+    let mldsa_client = SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap();
+
+    // A client that only accepts ML-DSA-87 rejects an Ed25519 server, even when pinned
+    let pinned = || RawPublicKeyVerifier::only([ed25519_server.verifying_key()]);
+    assert!(
+        handshake(
+            server_config(&ed25519_server, RawPublicKeyVerifier::any()),
+            Arc::new(mldsa_only.client_config(None, pinned()).unwrap()),
+        )
+        .is_err()
+    );
+    // ...but a client that accepts Ed25519 is fine
+    let ed25519_only = Policy::all().with_signature_algorithms([SignatureAlgorithm::Ed25519]);
+    handshake(
+        server_config(&ed25519_server, RawPublicKeyVerifier::any()),
+        Arc::new(ed25519_only.client_config(None, pinned()).unwrap()),
+    )
+    .unwrap();
+
+    // A server that only accepts ML-DSA-87 and requires a pinned Ed25519 client rejects it
+    let mldsa_server = SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap();
+    let client_for = |key: &SigningKey| {
+        client_config(
+            Some(key),
+            RawPublicKeyVerifier::only([mldsa_server.verifying_key()]),
+        )
+    };
+    assert!(
+        handshake(
+            Arc::new(
+                mldsa_only
+                    .server_config(
+                        &mldsa_server,
+                        RawPublicKeyVerifier::only([ed25519_client.verifying_key()]),
+                    )
+                    .unwrap()
+            ),
+            client_for(&ed25519_client),
+        )
+        .is_err()
+    );
+
+    // With optional client auth, the Ed25519 client connects, but unauthenticated
+    let optional = Arc::new(
+        mldsa_only
+            .server_config(&mldsa_server, RawPublicKeyVerifier::any())
+            .unwrap(),
+    );
+    let (server, _) = handshake(optional.clone(), client_for(&ed25519_client)).unwrap();
+    assert_eq!(crate::peer_public_key(&server), None);
+    // ...while an ML-DSA-87 client is authenticated
+    let (server, _) = handshake(optional, client_for(&mldsa_client)).unwrap();
+    assert_eq!(
+        crate::peer_public_key(&server),
+        Some(mldsa_client.verifying_key())
+    );
+}
+
+#[test]
+fn test_verifier_advertises_only_selected_schemes() {
+    use rustls::client::danger::ServerCertVerifier;
+    let verifier = RawPublicKeyVerifier::any()
+        .with_signature_algorithms([SignatureAlgorithm::EcdsaP384Sha384]);
+    assert_eq!(
+        verifier.supported_verify_schemes(),
+        vec![rustls::SignatureScheme::ECDSA_NISTP384_SHA384]
+    );
+}
+
+#[test]
+fn test_empty_policy() {
+    use crate::Policy;
+    let key = generate_signing_key();
+    for policy in [
+        Policy::all().with_cipher_suites([]),
+        Policy::all().with_kx_groups([]),
+        Policy::all().with_signature_algorithms([]),
+    ] {
+        assert!(matches!(
+            policy.server_config(&key, RawPublicKeyVerifier::any()),
+            Err(crate::Error::EmptyPolicy)
+        ));
+        assert!(matches!(
+            policy.client_config(None, RawPublicKeyVerifier::any()),
+            Err(crate::Error::EmptyPolicy)
+        ));
+    }
+}
+
+#[test]
 fn test_peer_public_key_and_optional_client_auth() {
     let server_key = generate_signing_key();
     let client_key = generate_signing_key();
@@ -325,14 +472,14 @@ fn test_peer_public_key_and_optional_client_auth() {
     assert_eq!(err, rustls::Error::NoCertificatesPresented);
 }
 
-/// A provider restricted to one cipher suite and one key exchange group
-fn provider(
+/// A policy restricted to one cipher suite and one key exchange group
+fn policy(
     suite: rustls::SupportedCipherSuite,
     group: &'static dyn rustls::crypto::SupportedKxGroup,
-) -> rustls::crypto::CryptoProvider {
-    let mut p = crate::configured_provider(vec![suite]);
-    p.kx_groups = vec![group];
-    p
+) -> crate::Policy {
+    crate::Policy::all()
+        .with_cipher_suites([suite])
+        .with_kx_groups([group])
 }
 
 #[test]
@@ -521,24 +668,24 @@ fn data_transfer(
     let client_verifying_key = client_signing_key.verifying_key();
 
     let server_config = {
-        let mut server_config = crate::server_config_with_provider(
-            provider(suite, group),
-            &server_signing_key,
-            RawPublicKeyVerifier::only([client_verifying_key.clone()]),
-        )
-        .unwrap();
+        let mut server_config = policy(suite, group)
+            .server_config(
+                &server_signing_key,
+                RawPublicKeyVerifier::only([client_verifying_key.clone()]),
+            )
+            .unwrap();
         server_config.alpn_protocols = vec![ALPN.to_vec()];
         server_config.key_log = Arc::new(KeyLogFile::new());
         Arc::new(server_config)
     };
 
     let client_config = {
-        let mut client_config = crate::client_config_with_provider(
-            provider(suite, group),
-            Some(&client_signing_key),
-            RawPublicKeyVerifier::only([server_verifying_key.clone()]),
-        )
-        .unwrap();
+        let mut client_config = policy(suite, group)
+            .client_config(
+                Some(&client_signing_key),
+                RawPublicKeyVerifier::only([server_verifying_key.clone()]),
+            )
+            .unwrap();
         client_config.alpn_protocols = vec![ALPN.to_vec()];
         Arc::new(client_config)
     };
