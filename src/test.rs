@@ -527,6 +527,52 @@ fn test_session_resumption() {
 }
 
 #[test]
+fn test_session_resumption_with_tickets() {
+    let server_key = SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap();
+    let client_key = SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap();
+    let mut server = crate::server_config(
+        &server_key,
+        RawPublicKeyVerifier::only([client_key.verifying_key()]),
+    )
+    .unwrap();
+    // Stateless: the server keeps no sessions, so resumption can only come from tickets
+    server.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
+    server.ticketer = crate::Ticketer::new().unwrap();
+    let server = Arc::new(server);
+    let client = client_config(
+        Some(&client_key),
+        RawPublicKeyVerifier::only([server_key.verifying_key()]),
+    );
+
+    for n in 0..3 {
+        let (mut s, mut c) = handshake(server.clone(), client.clone()).unwrap();
+        deliver_post_handshake(&mut s, &mut c);
+        let expected = if n == 0 {
+            rustls::HandshakeKind::Full
+        } else {
+            rustls::HandshakeKind::Resumed
+        };
+        assert_eq!(c.handshake_kind(), Some(expected));
+        assert_eq!(s.handshake_kind(), Some(expected));
+
+        // The ticket carries the client's identity (here a large ML-DSA-87 key)
+        assert_eq!(crate::peer_public_key(&c), Some(server_key.verifying_key()));
+        assert_eq!(crate::peer_public_key(&s), Some(client_key.verifying_key()));
+    }
+
+    // A server with different ticket keys cannot read the tickets: a full handshake
+    let mut other = crate::server_config(
+        &server_key,
+        RawPublicKeyVerifier::only([client_key.verifying_key()]),
+    )
+    .unwrap();
+    other.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
+    other.ticketer = crate::Ticketer::new().unwrap();
+    let (_, c) = handshake(Arc::new(other), client).unwrap();
+    assert_eq!(c.handshake_kind(), Some(rustls::HandshakeKind::Full));
+}
+
+#[test]
 fn test_resumption_with_shared_client_config() {
     // One client config pinning two different servers, both dialled under the same name
     // (which the README advises against): rustls keys the client's session cache by server

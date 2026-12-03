@@ -184,6 +184,13 @@ resumed handshake still performs a fresh key exchange (`psk_dhe_ke`), so forward
 post-quantum key exchange are kept, and peers keep the identities from their original full
 handshake. Session caches belong to a `ServerConfig` or `ClientConfig`.
 
+**Session tickets are opt-in.** By default a server remembers sessions in memory (rustls
+keeps the 256 most recent). To hand clients encrypted session tickets instead, set
+`server_config.ticketer = alt_tls::Ticketer::new()?`. Its keys are random, rotate every six
+hours and live only in the process, so tickets do not survive a restart and are not shared
+between processes. A ticket includes the client's raw public key if the client
+authenticated, which for ML-DSA-87 makes each ticket nearly 3 KB.
+
 ## Cryptography Providers
 
 We currently are using these:

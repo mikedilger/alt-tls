@@ -69,6 +69,10 @@ pub use policy::Policy;
 mod quic;
 mod rpk;
 pub use rpk::RawPublicKeyVerifier;
+#[cfg(feature = "std")]
+mod ticketer;
+#[cfg(feature = "std")]
+pub use ticketer::Ticketer;
 mod tls13;
 pub use tls13::*;
 mod x25519;
