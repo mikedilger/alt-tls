@@ -180,8 +180,42 @@ fn test_peer_public_key_and_optional_client_auth() {
     assert_eq!(err, rustls::Error::NoCertificatesPresented);
 }
 
+/// A provider restricted to one cipher suite and one key exchange group
+fn provider(
+    suite: rustls::SupportedCipherSuite,
+    group: &'static dyn rustls::crypto::SupportedKxGroup,
+) -> rustls::crypto::CryptoProvider {
+    let mut p = crate::configured_provider(vec![suite]);
+    p.kx_groups = vec![group];
+    p
+}
+
 #[test]
-fn test_data_transfer() {
+fn test_data_transfer_blake3_x25519() {
+    data_transfer(crate::TLS13_CHACHA20_POLY1305_BLAKE3, crate::x25519::X25519);
+}
+
+#[test]
+fn test_data_transfer_chacha20_x25519() {
+    data_transfer(crate::TLS13_CHACHA20_POLY1305_SHA256, crate::x25519::X25519);
+}
+
+#[test]
+fn test_data_transfer_aes256_x25519() {
+    data_transfer(crate::TLS13_AES_256_GCM_SHA384, crate::x25519::X25519);
+}
+
+#[test]
+fn test_data_transfer_aes128_x25519() {
+    data_transfer(crate::TLS13_AES_128_GCM_SHA256, crate::x25519::X25519);
+}
+
+/// Mutually authenticate, then transfer data both ways, using exactly this cipher
+/// suite and key exchange group
+fn data_transfer(
+    suite: rustls::SupportedCipherSuite,
+    group: &'static dyn rustls::crypto::SupportedKxGroup,
+) {
     use rustls::KeyLogFile;
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
@@ -191,31 +225,39 @@ fn test_data_transfer() {
     let server_signing_key = generate_signing_key();
     let server_verifying_key = server_signing_key.verifying_key();
     let client_signing_key = generate_signing_key();
+    let client_verifying_key = client_signing_key.verifying_key();
 
     let server_config = {
-        let mut server_config = Arc::unwrap_or_clone(server_config(
+        let mut server_config = crate::server_config_with_provider(
+            provider(suite, group),
             &server_signing_key,
-            RawPublicKeyVerifier::only([client_signing_key.verifying_key()]),
-        ));
+            RawPublicKeyVerifier::only([client_verifying_key]),
+        )
+        .unwrap();
         server_config.alpn_protocols = vec![ALPN.to_vec()];
         server_config.key_log = Arc::new(KeyLogFile::new());
         Arc::new(server_config)
     };
 
     let client_config = {
-        let mut client_config = Arc::unwrap_or_clone(client_config(
+        let mut client_config = crate::client_config_with_provider(
+            provider(suite, group),
             Some(&client_signing_key),
             RawPublicKeyVerifier::only([server_verifying_key]),
-        ));
+        )
+        .unwrap();
         client_config.alpn_protocols = vec![ALPN.to_vec()];
         Arc::new(client_config)
     };
 
     const LEN: usize = 1369;
 
+    // Let the OS pick a port, so tests can run in parallel
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+
     // Server:
-    let server_handle = std::thread::spawn(|| {
-        let listener = TcpListener::bind("127.99.99.99:4443").unwrap();
+    let server_handle = std::thread::spawn(move || {
         let (mut tcp_stream, _) = listener.accept().unwrap();
         let mut conn = rustls::ServerConnection::new(server_config).unwrap();
         let mut tls = rustls::Stream::new(&mut conn, &mut tcp_stream);
@@ -235,21 +277,27 @@ fn test_data_transfer() {
         let mut bye = [0; 3];
         tls.read_exact(&mut bye).unwrap();
         assert_eq!(&bye, b"BYE");
+
+        crate::peer_public_key(tls.conn)
     });
 
-    let server_name = "127.99.99.99".try_into().unwrap();
+    let server_name = "alt-tls.invalid".try_into().unwrap();
     let mut conn = rustls::ClientConnection::new(client_config, server_name).unwrap();
-    let mut sock = TcpStream::connect("127.99.99.99:4443").unwrap();
+    let mut sock = TcpStream::connect(addr).unwrap();
     let mut tls = rustls::Stream::new(&mut conn, &mut sock);
 
     let mut received = Vec::new();
     tls.read_to_end(&mut received).unwrap();
 
-    let ciphersuite = tls.conn.negotiated_cipher_suite().unwrap();
     assert_eq!(
-        ciphersuite.suite(),
-        rustls::CipherSuite::Unknown(crate::tls13::IANA_CIPHER_SUITE)
+        tls.conn.negotiated_cipher_suite().map(|s| s.suite()),
+        Some(suite.suite())
     );
+    assert_eq!(
+        tls.conn.negotiated_key_exchange_group().map(|g| g.name()),
+        Some(group.name())
+    );
+    assert_eq!(crate::peer_public_key(tls.conn), Some(server_verifying_key));
 
     let len = received.len();
     eprintln!("Received {len} bytes");
@@ -260,7 +308,8 @@ fn test_data_transfer() {
     tls.conn.send_close_notify();
     tls.flush().unwrap();
 
-    server_handle.join().unwrap();
+    let seen_client = server_handle.join().unwrap();
+    assert_eq!(seen_client, Some(client_verifying_key));
 
     // Compare received and proper
     for i in 0..proper.len() {
