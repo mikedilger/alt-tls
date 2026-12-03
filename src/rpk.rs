@@ -4,7 +4,6 @@
 //! There are no names, issuers, or validity periods: identity *is* the public key.
 
 use alloc::sync::Arc;
-use alloc::vec;
 use alloc::vec::Vec;
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -15,7 +14,7 @@ use rustls::{
     SignatureScheme,
 };
 
-use crate::VerifyingKey;
+use crate::{SignatureAlgorithm, VerifyingKey};
 
 /// Verifies peers that authenticate with an RFC 7250 raw Ed25519 public key.
 ///
@@ -40,17 +39,13 @@ impl RawPublicKeyVerifier {
     /// Accept only peers presenting one of these keys
     pub fn only(keys: impl IntoIterator<Item = VerifyingKey>) -> Self {
         RawPublicKeyVerifier {
-            allowed: Some(
-                keys.into_iter()
-                    .map(|k| crate::public_key_spki(&k))
-                    .collect(),
-            ),
+            allowed: Some(keys.into_iter().map(|k| k.to_spki()).collect()),
         }
     }
 
     fn check_key(&self, end_entity: &CertificateDer<'_>) -> Result<(), Error> {
         // Always require that the SPKI is a well-formed Ed25519 key
-        crate::public_key_from_spki(end_entity.as_ref())
+        VerifyingKey::from_spki(end_entity.as_ref())
             .map_err(|_| Error::InvalidCertificate(CertificateError::BadEncoding))?;
 
         match &self.allowed {
@@ -114,7 +109,7 @@ impl ServerCertVerifier for RawPublicKeyVerifier {
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        vec![SignatureScheme::ED25519]
+        SignatureAlgorithm::ALL.iter().map(|a| a.scheme()).collect()
     }
 
     fn requires_raw_public_keys(&self) -> bool {
@@ -156,7 +151,7 @@ impl ClientCertVerifier for RawPublicKeyVerifier {
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        vec![SignatureScheme::ED25519]
+        SignatureAlgorithm::ALL.iter().map(|a| a.scheme()).collect()
     }
 
     fn offer_client_auth(&self) -> bool {

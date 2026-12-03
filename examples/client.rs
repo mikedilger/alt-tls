@@ -1,7 +1,7 @@
 //! Connects to `examples/server.rs` with TLS 1.3, trusting only the server's
 //! known public key.
 
-use alt_tls::RawPublicKeyVerifier;
+use alt_tls::{RawPublicKeyVerifier, SignatureAlgorithm, SigningKey, VerifyingKey};
 use std::io::{Read, Write, stdout};
 use std::net::TcpStream;
 use std::sync::Arc;
@@ -14,10 +14,10 @@ const SERVER_PUBLIC_KEY_PEM: &str = include_str!("server_public_key.pem");
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     env_logger::init();
 
-    let server_key = alt_tls::public_key_from_pem(SERVER_PUBLIC_KEY_PEM)?;
+    let server_key = VerifyingKey::from_pem(SERVER_PUBLIC_KEY_PEM)?;
 
     // The client authenticates too, with a throwaway identity
-    let client_key = alt_tls::generate_signing_key()?;
+    let client_key = SigningKey::generate(SignatureAlgorithm::Ed25519)?;
 
     let mut client_config =
         alt_tls::client_config(Some(&client_key), RawPublicKeyVerifier::only([server_key]))?;

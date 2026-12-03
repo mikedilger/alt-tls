@@ -11,6 +11,10 @@ pub enum Error {
     Rustls(rustls::Error),
     /// The operating system random number generator failed
     Random,
+    /// The key's algorithm is not supported
+    UnsupportedAlgorithm,
+    /// The key material is invalid (e.g. the wrong length)
+    InvalidKey,
 }
 
 impl core::error::Error for Error {
@@ -22,7 +26,7 @@ impl core::error::Error for Error {
             Error::Rustls(e) => Some(e),
             #[cfg(not(feature = "std"))]
             Error::Rustls(_) => None,
-            Error::Random => None,
+            Error::Random | Error::UnsupportedAlgorithm | Error::InvalidKey => None,
         }
     }
 }
@@ -34,6 +38,8 @@ impl fmt::Display for Error {
             Error::Spki(e) => write!(f, "SubjectPublicKeyInfo: {e}"),
             Error::Rustls(e) => write!(f, "TLS: {e}"),
             Error::Random => write!(f, "random number generator failure"),
+            Error::UnsupportedAlgorithm => write!(f, "unsupported key algorithm"),
+            Error::InvalidKey => write!(f, "invalid key"),
         }
     }
 }
@@ -60,5 +66,11 @@ impl From<pkcs8::spki::Error> for Error {
 impl From<rustls::Error> for Error {
     fn from(e: rustls::Error) -> Error {
         Error::Rustls(e)
+    }
+}
+
+impl From<pkcs8::der::Error> for Error {
+    fn from(e: pkcs8::der::Error) -> Error {
+        Error::Pkcs8(e.into())
     }
 }

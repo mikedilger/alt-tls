@@ -1,49 +1,112 @@
 use rustls::{ClientConfig, ServerConfig};
 use std::sync::Arc;
 
-use crate::{RawPublicKeyVerifier, SigningKey};
+use crate::{RawPublicKeyVerifier, SignatureAlgorithm, SigningKey, VerifyingKey};
 
 fn generate_signing_key() -> SigningKey {
-    crate::generate_signing_key().unwrap()
+    SigningKey::generate(SignatureAlgorithm::Ed25519).unwrap()
 }
 
 #[test]
 fn test_key_conversions() {
+    use rustls::crypto::KeyProvider;
+
+    for &alg in SignatureAlgorithm::ALL {
+        let sk = SigningKey::generate(alg).unwrap();
+        let vk = sk.verifying_key();
+        assert_eq!(sk.algorithm(), alg);
+        assert_eq!(vk.algorithm(), alg);
+
+        // seed roundtrip
+        let seed = sk.seed();
+        assert_eq!(seed.len(), alg.seed_len());
+        assert_eq!(
+            SigningKey::from_seed(alg, &seed).unwrap().verifying_key(),
+            vk
+        );
+        assert!(matches!(
+            SigningKey::from_seed(alg, &seed[1..]),
+            Err(crate::Error::InvalidKey)
+        ));
+
+        // Debug must not reveal the secret
+        let debug = format!("{sk:?}");
+        assert!(!debug.contains(&hex::encode(&*seed)), "{debug}");
+
+        // private PEM roundtrip
+        let pem = sk.to_pem().unwrap();
+        assert!(pem.starts_with("-----BEGIN PRIVATE KEY-----"));
+        assert_eq!(SigningKey::from_pem(&pem).unwrap().verifying_key(), vk);
+
+        // private DER roundtrip, and it loads through the rustls KeyProvider
+        let der = sk.to_pkcs8_der().unwrap();
+        assert_eq!(
+            SigningKey::from_pkcs8_der(der.secret_der())
+                .unwrap()
+                .verifying_key(),
+            vk
+        );
+        let loaded = crate::Provider.load_private_key(der).unwrap();
+        assert_eq!(loaded.public_key().unwrap(), vk.to_spki());
+
+        // public PEM roundtrip
+        let pub_pem = vk.to_pem().unwrap();
+        assert!(pub_pem.starts_with("-----BEGIN PUBLIC KEY-----"));
+        assert_eq!(VerifyingKey::from_pem(&pub_pem).unwrap(), vk);
+
+        // public SPKI roundtrip; garbage is rejected
+        let spki = vk.to_spki();
+        assert_eq!(VerifyingKey::from_spki(spki.as_ref()).unwrap(), vk);
+        assert!(VerifyingKey::from_spki(&spki.as_ref()[1..]).is_err());
+
+        // A private key PEM is not a public key PEM, and vice versa
+        assert!(VerifyingKey::from_pem(&pem).is_err());
+        assert!(SigningKey::from_pem(&pub_pem).is_err());
+    }
+}
+
+#[test]
+fn test_ed25519_encodings_unchanged() {
     use ed25519_dalek::pkcs8::EncodePublicKey;
 
-    let sk = generate_signing_key();
-    let vk = sk.verifying_key();
-
-    // seed roundtrip
-    let seed = crate::signing_key_seed(&sk);
-    assert_eq!(crate::signing_key_from_seed(&seed).verifying_key(), vk);
-
-    // private PEM roundtrip
-    let pem = crate::signing_key_to_pem(&sk).unwrap();
-    assert!(pem.starts_with("-----BEGIN PRIVATE KEY-----"));
+    // The demo keys decode, and re-encode byte for byte
+    let private_pem = include_str!("../examples/server_private_key.pem");
+    let public_pem = include_str!("../examples/server_public_key.pem");
+    let sk = SigningKey::from_pem(private_pem).unwrap();
+    assert_eq!(sk.to_pem().unwrap().as_str(), private_pem);
+    assert_eq!(sk.verifying_key().to_pem().unwrap(), public_pem);
     assert_eq!(
-        crate::signing_key_from_pem(&pem).unwrap().verifying_key(),
-        vk
+        hex::encode(&*sk.seed()),
+        "0c90fcd81bc1860730c7a6e376681cf5313e6117d796bf89a7cd28dba7d68366"
+    );
+    assert_eq!(
+        hex::encode(sk.verifying_key().to_bytes()),
+        "4ce5c72e946f0de39f431ae371c8b29b3d9eec992e71c53fb79f7022c0f2d0a0"
     );
 
-    // private DER loads through the rustls KeyProvider
-    let der = crate::signing_key_to_der(&sk).unwrap();
-    use rustls::crypto::KeyProvider;
-    let loaded = crate::Provider.load_private_key(der).unwrap();
-    assert_eq!(loaded.public_key().unwrap(), crate::public_key_spki(&vk));
+    // Our SPKI matches ed25519-dalek's encoding
+    #[allow(irrefutable_let_patterns)] // until there are other algorithms
+    let VerifyingKey::Ed25519(dalek) = sk.verifying_key() else {
+        unreachable!()
+    };
+    assert_eq!(
+        sk.verifying_key().to_spki().as_ref(),
+        dalek.to_public_key_der().unwrap().as_bytes()
+    );
+}
 
-    // public PEM roundtrip
-    let pub_pem = crate::public_key_to_pem(&vk).unwrap();
-    assert!(pub_pem.starts_with("-----BEGIN PUBLIC KEY-----"));
-    assert_eq!(crate::public_key_from_pem(&pub_pem).unwrap(), vk);
-
-    // Our SPKI matches ed25519-dalek's encoding, and round trips
-    let spki = crate::public_key_spki(&vk);
-    assert_eq!(spki.as_ref(), vk.to_public_key_der().unwrap().as_bytes());
-    assert_eq!(crate::public_key_from_spki(spki.as_ref()).unwrap(), vk);
-
-    // Garbage is rejected
-    assert!(crate::public_key_from_spki(&spki.as_ref()[1..]).is_err());
+#[test]
+fn test_unsupported_algorithm() {
+    // A P-256 public key: a valid SubjectPublicKeyInfo, but not an algorithm we support
+    let p256 = "-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEKTCdI8PBMBAmLssgNB8+x27FJo99
+blybh0M0odCAhNrxNXzGzAFJn90dDoLs0J/ftk+rga8R/JF7MYDmPTKfcQ==
+-----END PUBLIC KEY-----
+";
+    assert!(matches!(
+        VerifyingKey::from_pem(p256),
+        Err(crate::Error::UnsupportedAlgorithm)
+    ));
 }
 
 fn server_config(server_key: &SigningKey, clients: RawPublicKeyVerifier) -> Arc<ServerConfig> {
@@ -111,7 +174,10 @@ fn test_rpk_pinning() {
     // Client expects a different server key
     let err = handshake(
         server_config(&server_key, RawPublicKeyVerifier::any()),
-        client_config(Some(&client_key), RawPublicKeyVerifier::only([stranger])),
+        client_config(
+            Some(&client_key),
+            RawPublicKeyVerifier::only([stranger.clone()]),
+        ),
     )
     .unwrap_err();
     assert_eq!(
@@ -379,7 +445,7 @@ fn data_transfer(
         let mut server_config = crate::server_config_with_provider(
             provider(suite, group),
             &server_signing_key,
-            RawPublicKeyVerifier::only([client_verifying_key]),
+            RawPublicKeyVerifier::only([client_verifying_key.clone()]),
         )
         .unwrap();
         server_config.alpn_protocols = vec![ALPN.to_vec()];
@@ -391,7 +457,7 @@ fn data_transfer(
         let mut client_config = crate::client_config_with_provider(
             provider(suite, group),
             Some(&client_signing_key),
-            RawPublicKeyVerifier::only([server_verifying_key]),
+            RawPublicKeyVerifier::only([server_verifying_key.clone()]),
         )
         .unwrap();
         client_config.alpn_protocols = vec![ALPN.to_vec()];

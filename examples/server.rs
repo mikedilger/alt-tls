@@ -2,7 +2,7 @@
 //!
 //! Run with `cargo run --example server`, then `cargo run --example client`.
 
-use alt_tls::RawPublicKeyVerifier;
+use alt_tls::{RawPublicKeyVerifier, SigningKey};
 use std::io::{Read, Write};
 use std::sync::Arc;
 
@@ -15,7 +15,7 @@ const PRIVATE_KEY_PEM: &str = include_str!("server_private_key.pem");
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     env_logger::init();
 
-    let signing_key = alt_tls::signing_key_from_pem(PRIVATE_KEY_PEM)?;
+    let signing_key = SigningKey::from_pem(PRIVATE_KEY_PEM)?;
 
     // Accept any client key (client auth is then optional); after the handshake we
     // log which key the client used, if any. Use `RawPublicKeyVerifier::only(...)`
@@ -54,7 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let group = tls.conn.negotiated_key_exchange_group().map(|g| g.name());
         let client = alt_tls::peer_public_key(tls.conn).map(|k| {
             // A short fingerprint of the client's key, as a human-readable label
-            let spki = alt_tls::public_key_spki(&k);
+            let spki = k.to_spki();
             blake3::hash(spki.as_ref()).to_hex()[..16].to_string()
         });
         eprintln!("suite={suite:?} group={group:?} client_key={client:?}");

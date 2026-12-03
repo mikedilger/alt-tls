@@ -14,11 +14,11 @@
 //! See [`server_config`] and [`client_config`] for the quickest way to get going:
 //!
 //! ```
-//! use alt_tls::RawPublicKeyVerifier;
+//! use alt_tls::{RawPublicKeyVerifier, SignatureAlgorithm, SigningKey};
 //!
 //! // Each side has an identity
-//! let server_key = alt_tls::generate_signing_key()?;
-//! let client_key = alt_tls::generate_signing_key()?;
+//! let server_key = SigningKey::generate(SignatureAlgorithm::Ed25519)?;
+//! let client_key = SigningKey::generate(SignatureAlgorithm::Ed25519)?;
 //!
 //! // The server accepts only this client (client auth becomes mandatory)
 //! let server_config = alt_tls::server_config(
@@ -43,7 +43,6 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
-use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec;
 
@@ -55,6 +54,8 @@ pub use error::Error;
 mod hash;
 mod hmac;
 pub mod hpke;
+mod keys;
+pub use keys::{SignatureAlgorithm, SigningKey, VerifyingKey};
 pub mod kx;
 mod quic;
 mod rpk;
@@ -66,88 +67,31 @@ mod x25519;
 #[cfg(test)]
 mod test;
 
-use ed25519_dalek::pkcs8::spki::der::pem::LineEnding;
-pub use ed25519_dalek::pkcs8::spki::der::zeroize::Zeroizing;
-use ed25519_dalek::pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey};
-pub use ed25519_dalek::{SigningKey, VerifyingKey};
 use rustls::SignatureScheme;
 #[cfg(feature = "std")]
 use rustls::client::AlwaysResolvesClientRawPublicKeys;
 use rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms};
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, SubjectPublicKeyInfoDer, alg_id};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 #[cfg(feature = "std")]
 use rustls::server::AlwaysResolvesServerRawPublicKeys;
 use rustls::sign::CertifiedKey;
 #[cfg(feature = "std")]
 use rustls::{ClientConfig, ServerConfig};
-
-/// Generate a new random Ed25519 identity
-pub fn generate_signing_key() -> Result<SigningKey, Error> {
-    let mut seed = Zeroizing::new([0u8; 32]);
-    fill_random(seed.as_mut_slice())?;
-    Ok(signing_key_from_seed(&seed))
-}
-
-/// Derive an Ed25519 signing key from its 32-byte seed (the RFC 8032 private key)
-pub fn signing_key_from_seed(seed: &[u8; 32]) -> SigningKey {
-    SigningKey::from_bytes(seed)
-}
-
-/// The 32-byte seed from which this signing key is derived. Keep it secret.
-pub fn signing_key_seed(key: &SigningKey) -> Zeroizing<[u8; 32]> {
-    Zeroizing::new(key.to_bytes())
-}
-
-/// Encode a signing key as PKCS#8 PEM
-pub fn signing_key_to_pem(key: &SigningKey) -> Result<Zeroizing<String>, Error> {
-    Ok(key.to_pkcs8_pem(LineEnding::LF)?)
-}
-
-/// Decode a signing key from PKCS#8 PEM
-pub fn signing_key_from_pem(pem: &str) -> Result<SigningKey, Error> {
-    Ok(SigningKey::from_pkcs8_pem(pem)?)
-}
-
-/// Encode a signing key as PKCS#8 DER, as rustls uses
-pub fn signing_key_to_der(key: &SigningKey) -> Result<PrivateKeyDer<'static>, Error> {
-    let doc = key.to_pkcs8_der()?;
-    Ok(PrivateKeyDer::Pkcs8(doc.as_bytes().to_vec().into()))
-}
-
-/// The SubjectPublicKeyInfo DER of a public key. This is exactly what is sent on the
-/// wire as an RFC 7250 raw public key.
-pub fn public_key_spki(key: &VerifyingKey) -> SubjectPublicKeyInfoDer<'static> {
-    rustls::sign::public_key_to_spki(&alg_id::ED25519, key.as_bytes())
-}
-
-/// Parse an Ed25519 public key from SubjectPublicKeyInfo DER
-pub fn public_key_from_spki(spki: &[u8]) -> Result<VerifyingKey, Error> {
-    Ok(VerifyingKey::from_public_key_der(spki)?)
-}
-
-/// Encode a public key as SubjectPublicKeyInfo PEM ("PUBLIC KEY")
-pub fn public_key_to_pem(key: &VerifyingKey) -> Result<String, Error> {
-    Ok(key.to_public_key_pem(LineEnding::LF)?)
-}
-
-/// Decode a public key from SubjectPublicKeyInfo PEM ("PUBLIC KEY")
-pub fn public_key_from_pem(pem: &str) -> Result<VerifyingKey, Error> {
-    Ok(VerifyingKey::from_public_key_pem(pem)?)
-}
+pub use zeroize::Zeroizing;
 
 /// A rustls `CertifiedKey` presenting `key` as an RFC 7250 raw public key
 pub fn certified_key(key: &SigningKey) -> Arc<CertifiedKey> {
-    let spki = public_key_spki(&key.verifying_key());
+    let spki = key.verifying_key().to_spki();
     Arc::new(CertifiedKey::new(
         vec![CertificateDer::from(spki.as_ref().to_vec())],
-        Arc::new(Ed25519Signer::new(key.clone())),
+        key.signer(),
     ))
 }
 
 /// After the handshake, the public key the peer authenticated with (if any)
 pub fn peer_public_key(conn: &rustls::CommonState) -> Option<VerifyingKey> {
     let spki = conn.peer_certificates()?.first()?;
-    public_key_from_spki(spki.as_ref()).ok()
+    VerifyingKey::from_spki(spki.as_ref()).ok()
 }
 
 #[cfg(feature = "std")]
@@ -305,14 +249,17 @@ impl rustls::crypto::KeyProvider for Provider {
         &self,
         key_der: PrivateKeyDer<'static>,
     ) -> Result<Arc<dyn rustls::sign::SigningKey>, rustls::Error> {
-        Ok(Arc::new(Ed25519Signer::try_from(&key_der).map_err(
-            |err| {
-                #[cfg(feature = "std")]
-                let err = rustls::OtherError(Arc::new(err));
-                #[cfg(not(feature = "std"))]
-                let err = rustls::Error::General(alloc::format!("{}", err));
-                err
-            },
-        )?))
+        let key = match &key_der {
+            PrivateKeyDer::Pkcs8(der) => SigningKey::from_pkcs8_der(der.secret_pkcs8_der()),
+            _ => Err(Error::UnsupportedAlgorithm),
+        }
+        .map_err(|err| {
+            #[cfg(feature = "std")]
+            let err = rustls::Error::Other(rustls::OtherError(Arc::new(err)));
+            #[cfg(not(feature = "std"))]
+            let err = rustls::Error::General(alloc::format!("{}", err));
+            err
+        })?;
+        Ok(key.signer())
     }
 }

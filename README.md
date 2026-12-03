@@ -12,11 +12,11 @@ cipher suite.
 ## Usage
 
 ```rust
-use alt_tls::RawPublicKeyVerifier;
+use alt_tls::{RawPublicKeyVerifier, SignatureAlgorithm, SigningKey};
 
 // Each side has an identity
-let server_key = alt_tls::generate_signing_key()?;
-let client_key = alt_tls::generate_signing_key()?;
+let server_key = SigningKey::generate(SignatureAlgorithm::Ed25519)?;
+let client_key = SigningKey::generate(SignatureAlgorithm::Ed25519)?;
 
 // The server accepts only this client (client auth becomes mandatory)
 let server_config = alt_tls::server_config(
@@ -43,12 +43,14 @@ cipher suites or key exchange groups.
 
 ## Identity Management
 
-Keys are Ed25519. A private key is a 32-byte seed. Private keys are serialized as PKCS#8,
-and public keys as SubjectPublicKeyInfo (exactly what is sent on the wire as a raw public
-key). The library provides `generate_signing_key()`, `signing_key_from_seed()` /
-`signing_key_seed()`, `signing_key_to_pem()` / `signing_key_from_pem()`,
-`signing_key_to_der()`, `public_key_to_pem()` / `public_key_from_pem()`, and
-`public_key_spki()` / `public_key_from_spki()`.
+Keys are `SigningKey` (private) and `VerifyingKey` (public), for a `SignatureAlgorithm`
+(currently Ed25519). A private key is derived from a seed (for Ed25519, the 32-byte private
+key). Private keys are serialized as PKCS#8, and public keys as SubjectPublicKeyInfo (exactly
+what is sent on the wire as a raw public key); decoding detects the algorithm.
+
+* `SigningKey::generate(alg)`, `SigningKey::from_seed(alg, seed)` / `seed()`
+* `SigningKey::to_pem()` / `from_pem()`, `to_pkcs8_der()` / `from_pkcs8_der()`
+* `VerifyingKey::to_pem()` / `from_pem()`, `to_spki()` / `from_spki()`, `to_bytes()`
 
 Two binaries are provided: `generate_ed25519_identity` and `import_ed25519_identity` (from a
 hex seed). They print the seed and public key in hex, the private key as PKCS#8 PEM, and the

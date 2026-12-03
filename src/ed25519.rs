@@ -45,7 +45,7 @@ impl SigningKey for Ed25519Signer {
     }
 
     fn public_key(&self) -> Option<SubjectPublicKeyInfoDer<'_>> {
-        Some(crate::public_key_spki(&self.0.verifying_key()))
+        Some(crate::VerifyingKey::Ed25519(self.0.verifying_key()).to_spki())
     }
 
     fn algorithm(&self) -> SignatureAlgorithm {

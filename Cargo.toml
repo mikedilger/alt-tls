@@ -28,11 +28,12 @@ hpke-rs = "0.8"
 hpke-rs-crypto = "0.8"
 hpke-rs-rust-crypto = { version = "0.8", features = [ "experimental" ] }  # ML-KEM HPKE is behind "experimental"
 paste = { version = "1.0", default-features = false }
-pkcs8 = "0.11"
+pkcs8 = { version = "0.11", features = [ "pem", "alloc" ] }
 rand_core = "0.10"
 rustls = { version = "0.23", default-features = false, features = [ "logging" ] }
 sha2 = { version = "0.11", default-features = false }
 x25519-dalek = "3"
+zeroize = { version = "1", default-features = false, features = [ "alloc" ] }
 ml-kem = { version = "0.3", default-features = false, features = ["alloc", "zeroize"] }
 p384 = { version = "0.14", default-features = false, features = ["ecdh", "arithmetic", "alloc"] }
 p521 = { version = "0.14", default-features = false, features = ["ecdh", "arithmetic", "alloc"] }
