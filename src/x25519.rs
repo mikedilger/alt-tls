@@ -19,6 +19,11 @@ impl crypto::ActiveKeyExchange for KeyExchange {
             .map_err(|_| rustls::Error::from(rustls::PeerMisbehaved::InvalidKeyShare))?;
         let their_pub = x25519_dalek::PublicKey::from(peer_array);
         let shared_secret = self.priv_key.diffie_hellman(&their_pub);
+        // RFC 8446 section 7.4.2: abort if the shared secret is all zeros, which a peer
+        // can force by sending a low-order point
+        if !shared_secret.was_contributory() {
+            return Err(rustls::PeerMisbehaved::InvalidKeyShare.into());
+        }
         Ok(crypto::SharedSecret::from(&shared_secret.as_bytes()[..]))
     }
 
@@ -57,5 +62,38 @@ impl crypto::SupportedKxGroup for X25519Group {
 
     fn name(&self) -> rustls::NamedGroup {
         rustls::NamedGroup::X25519
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_low_order_points() {
+        // Low-order points on Curve25519 (from RFC 7748's Montgomery form): each forces an
+        // all-zero shared secret, whatever our private key
+        let mut one = [0u8; 32];
+        one[0] = 1;
+        for point in [[0u8; 32], one] {
+            assert!(X25519.start_and_complete(&point).is_err());
+            let client = X25519.start().unwrap();
+            assert!(client.complete(&point).is_err());
+        }
+
+        // The X25519 half of the X25519MLKEM768 hybrid is checked too
+        let hybrid = crate::kx::X25519MLKEM768;
+        let mut share = hybrid.start().unwrap().pub_key().to_vec();
+        let n = share.len();
+        share[n - 32..].fill(0);
+        assert!(hybrid.start_and_complete(&share).is_err());
+
+        // A normal exchange still works
+        let client = X25519.start().unwrap();
+        let server = X25519.start_and_complete(client.pub_key()).unwrap();
+        assert_eq!(
+            client.complete(&server.pub_key).unwrap().secret_bytes(),
+            server.secret.secret_bytes()
+        );
     }
 }
