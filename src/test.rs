@@ -463,24 +463,24 @@ fn test_empty_policy() {
     }
 }
 
+/// Pass anything still queued after the handshake (e.g. session tickets) to the client
+fn deliver_post_handshake(
+    server: &mut rustls::ServerConnection,
+    client: &mut rustls::ClientConnection,
+) {
+    let mut buf = Vec::new();
+    while server.wants_write() {
+        server.write_tls(&mut buf).unwrap();
+    }
+    let mut rd = &buf[..];
+    while !rd.is_empty() {
+        client.read_tls(&mut rd).unwrap();
+    }
+    client.process_new_packets().unwrap();
+}
+
 #[test]
 fn test_session_resumption() {
-    // Pass anything still queued after the handshake (e.g. session tickets) to the client
-    fn deliver_post_handshake(
-        server: &mut rustls::ServerConnection,
-        client: &mut rustls::ClientConnection,
-    ) {
-        let mut buf = Vec::new();
-        while server.wants_write() {
-            server.write_tls(&mut buf).unwrap();
-        }
-        let mut rd = &buf[..];
-        while !rd.is_empty() {
-            client.read_tls(&mut rd).unwrap();
-        }
-        client.process_new_packets().unwrap();
-    }
-
     let server_key = SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap();
     let client_key = generate_signing_key();
     let server = server_config(
@@ -524,6 +524,44 @@ fn test_session_resumption() {
     );
     let (_, c) = handshake(server, fresh_client).unwrap();
     assert_eq!(c.handshake_kind(), Some(rustls::HandshakeKind::Full));
+}
+
+#[test]
+fn test_resumption_with_shared_client_config() {
+    // One client config pinning two different servers, both dialled under the same name
+    // (which the README advises against): rustls keys the client's session cache by server
+    // name, so the client offers one server's ticket to the other.
+    let key_a = generate_signing_key();
+    let key_b = generate_signing_key();
+    let server_a = server_config(&key_a, RawPublicKeyVerifier::any());
+    let server_b = server_config(&key_b, RawPublicKeyVerifier::any());
+    let client = client_config(
+        None,
+        RawPublicKeyVerifier::only([key_a.verifying_key(), key_b.verifying_key()]),
+    );
+
+    let (mut s, mut c) = handshake(server_a.clone(), client.clone()).unwrap();
+    deliver_post_handshake(&mut s, &mut c);
+    assert_eq!(c.handshake_kind(), Some(rustls::HandshakeKind::Full));
+    assert_eq!(crate::peer_public_key(&c), Some(key_a.verifying_key()));
+
+    // B cannot use A's ticket: a full handshake, in which B authenticates as itself
+    let (mut s, mut c) = handshake(server_b.clone(), client.clone()).unwrap();
+    deliver_post_handshake(&mut s, &mut c);
+    assert_eq!(c.handshake_kind(), Some(rustls::HandshakeKind::Full));
+    assert_eq!(crate::peer_public_key(&c), Some(key_b.verifying_key()));
+
+    // Whichever server answers next, the identity reported is the one that proved itself:
+    // a resumed session reports the key from its own original handshake
+    for (server, key) in [
+        (&server_a, &key_a),
+        (&server_b, &key_b),
+        (&server_a, &key_a),
+    ] {
+        let (mut s, mut c) = handshake(server.clone(), client.clone()).unwrap();
+        deliver_post_handshake(&mut s, &mut c);
+        assert_eq!(crate::peer_public_key(&c), Some(key.verifying_key()));
+    }
 }
 
 #[test]

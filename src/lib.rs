@@ -113,6 +113,8 @@ pub fn server_config(
 /// A TLS 1.3 client config that verifies the server with `server` (normally
 /// `RawPublicKeyVerifier::only([server_key])`) and optionally authenticates as `identity`.
 ///
+/// Pin only the keys of the one peer this config is for: see [`RawPublicKeyVerifier::only`].
+///
 /// This uses [`Policy::all`]; see [`Policy::client_config`] to choose algorithms.
 pub fn client_config(
     identity: Option<&SigningKey>,

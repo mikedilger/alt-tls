@@ -44,7 +44,18 @@ impl RawPublicKeyVerifier {
         }
     }
 
-    /// Accept only peers presenting one of these keys
+    /// Accept only peers presenting one of these keys.
+    ///
+    /// Every key is accepted for every connection. On a server, that is the set of clients
+    /// allowed to connect, and [`crate::peer_public_key`] tells you which one did.
+    ///
+    /// On a client, the keys must all belong to the one peer you are connecting to (for
+    /// example its old and new keys during a rotation, or the replicas of one service):
+    /// the server name is not used for authentication, so the holder of any listed key can
+    /// answer any connection made with this verifier. To talk to several distinct peers,
+    /// build one `ClientConfig` per peer, each pinning only that peer's keys. If you must
+    /// share a config between peers, compare [`crate::peer_public_key`] with the key you
+    /// expected once the handshake completes, before sending any application data.
     pub fn only(keys: impl IntoIterator<Item = VerifyingKey>) -> Self {
         RawPublicKeyVerifier {
             allowed: Some(keys.into_iter().map(|k| k.to_spki()).collect()),

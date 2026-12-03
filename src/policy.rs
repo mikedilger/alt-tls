@@ -155,6 +155,9 @@ impl Policy {
     /// A TLS 1.3 client config that verifies the server with `server` (normally
     /// `RawPublicKeyVerifier::only([server_key])`) and optionally authenticates as
     /// `identity`.
+    ///
+    /// Pin only the keys of the one peer this config is for: see
+    /// [`RawPublicKeyVerifier::only`].
     pub fn client_config(
         &self,
         identity: Option<&SigningKey>,

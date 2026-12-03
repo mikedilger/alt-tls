@@ -39,6 +39,24 @@ no identity of its own passes `None` to `client_config()`.
 
 The server name passed to `rustls::ClientConnection::new` is not used for authentication.
 
+### Pinning more than one key
+
+`RawPublicKeyVerifier::only()` takes a list, and every key in it is accepted for every
+connection. On a server that is the set of clients allowed to connect, and
+`peer_public_key()` tells you which one did.
+
+On a client, the keys must all belong to the one peer you are connecting to, for example
+its old and new keys during a rotation, or the replicas of one service. Because the server
+name is not used for authentication, the holder of any listed key can answer any connection
+made with that config. To talk to several distinct peers, build one `ClientConfig` per
+peer, each pinning only that peer's keys. That also keeps their session resumption caches
+apart: rustls keys a client's cache by server name, so peers sharing a config and a name
+are offered each other's tickets. That is not an authentication problem (a peer cannot use
+another's ticket, and a full handshake follows), but it shows one peer a ticket issued by
+another, and resumption stops working as each peer's tickets displace the other's. If you must share a config between peers, compare
+`peer_public_key(&conn)` with the key you expected once the handshake completes, before
+sending any application data.
+
 ### Choosing algorithms
 
 `server_config()` and `client_config()` use everything alt-tls supports. To choose the
