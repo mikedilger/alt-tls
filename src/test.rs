@@ -573,6 +573,82 @@ fn test_session_resumption_with_tickets() {
 }
 
 #[test]
+fn test_changing_allowed_peers() {
+    use crate::PeerKeys;
+
+    let server_key = generate_signing_key();
+    let alice = generate_signing_key();
+    let bob = generate_signing_key();
+    let connect = |server: &Arc<ServerConfig>, client: &Arc<ClientConfig>| {
+        handshake(server.clone(), client.clone()).map(|(mut s, mut c)| {
+            deliver_post_handshake(&mut s, &mut c);
+            (s, c)
+        })
+    };
+    let client_for = |key: &SigningKey| {
+        client_config(
+            Some(key),
+            RawPublicKeyVerifier::only([server_key.verifying_key()]),
+        )
+    };
+
+    let clients = PeerKeys::new([alice.verifying_key()]);
+    assert!(clients.contains(&alice.verifying_key()));
+    assert_eq!((clients.len(), clients.is_empty()), (1, false));
+    let server = server_config(&server_key, RawPublicKeyVerifier::only_set(clients.clone()));
+    let alice_client = client_for(&alice);
+    let bob_client = client_for(&bob);
+
+    // Alice is allowed, Bob is not
+    let (_, c) = connect(&server, &alice_client).unwrap();
+    assert_eq!(c.handshake_kind(), Some(rustls::HandshakeKind::Full));
+    assert!(connect(&server, &bob_client).is_err());
+
+    // Allow Bob: the same server config now accepts him...
+    assert!(clients.insert(&bob.verifying_key()));
+    assert!(!clients.insert(&bob.verifying_key()));
+    let (s, _) = connect(&server, &bob_client).unwrap();
+    assert_eq!(crate::peer_public_key(&s), Some(bob.verifying_key()));
+
+    // ...and has kept its session cache: Alice resumes
+    let (_, c) = connect(&server, &alice_client).unwrap();
+    assert_eq!(c.handshake_kind(), Some(rustls::HandshakeKind::Resumed));
+
+    // Remove Alice: she can no longer complete a full handshake
+    assert!(clients.remove(&alice.verifying_key()));
+    assert!(!clients.remove(&alice.verifying_key()));
+    assert!(connect(&server, &client_for(&alice)).is_err());
+
+    // But a session she already has still resumes (rustls does not consult the verifier
+    // on resumption), which the server can catch by checking the set
+    let (s, c) = connect(&server, &alice_client).unwrap();
+    assert_eq!(c.handshake_kind(), Some(rustls::HandshakeKind::Resumed));
+    let peer = crate::peer_public_key(&s).unwrap();
+    assert_eq!(peer, alice.verifying_key());
+    assert!(!clients.contains(&peer));
+
+    // Bob is unaffected; replacing the set swaps everything at once
+    assert!(connect(&server, &bob_client).is_ok());
+    clients.replace([alice.verifying_key()]);
+    assert!(connect(&server, &client_for(&alice)).is_ok());
+    assert!(connect(&server, &client_for(&bob)).is_err());
+
+    // An empty set accepts nobody, and client authentication stays mandatory
+    clients.replace([]);
+    assert!(clients.is_empty());
+    assert!(connect(&server, &client_for(&alice)).is_err());
+    assert!(connect(&server, &client_config(None, RawPublicKeyVerifier::any())).is_err());
+
+    // The same works for the servers a client accepts
+    let servers = PeerKeys::new([]);
+    let client = client_config(None, RawPublicKeyVerifier::only_set(servers.clone()));
+    let open_server = server_config(&server_key, RawPublicKeyVerifier::any());
+    assert!(connect(&open_server, &client).is_err());
+    servers.insert(&server_key.verifying_key());
+    assert!(connect(&open_server, &client).is_ok());
+}
+
+#[test]
 fn test_resumption_with_shared_client_config() {
     // One client config pinning two different servers, both dialled under the same name
     // (which the README advises against): rustls keys the client's session cache by server

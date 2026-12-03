@@ -26,20 +26,124 @@ use crate::{SignatureAlgorithm, VerifyingKey};
 /// Used as a client certificate verifier, `only` makes client authentication
 /// mandatory and `any` makes it optional.
 ///
+/// To change the accepted keys while a config is in use, see
+/// [`RawPublicKeyVerifier::only_set`].
+///
 /// By default every [`SignatureAlgorithm`] is accepted. [`crate::Policy`] restricts this to
 /// its signature algorithms; if you build rustls configs yourself, use
 /// [`RawPublicKeyVerifier::with_signature_algorithms`].
 #[derive(Debug, Clone)]
 pub struct RawPublicKeyVerifier {
-    allowed: Option<Vec<SubjectPublicKeyInfoDer<'static>>>,
+    allowed: Allowed,
     algorithms: Vec<SignatureAlgorithm>,
+}
+
+#[derive(Debug, Clone)]
+enum Allowed {
+    /// Any key
+    Any,
+    /// A fixed list of keys
+    Only(Vec<SubjectPublicKeyInfoDer<'static>>),
+    /// A set of keys that can be changed at any time
+    #[cfg(feature = "std")]
+    Set(PeerKeys),
+}
+
+/// A set of peer keys that can be changed while the configs using it are in use.
+///
+/// Clones share the same set: keep one, and give another to
+/// [`RawPublicKeyVerifier::only_set`].
+///
+/// ```
+/// use alt_tls::{PeerKeys, RawPublicKeyVerifier, SignatureAlgorithm, SigningKey};
+///
+/// let server_key = SigningKey::generate(SignatureAlgorithm::Ed25519)?;
+/// let alice = SigningKey::generate(SignatureAlgorithm::Ed25519)?.verifying_key();
+/// let bob = SigningKey::generate(SignatureAlgorithm::Ed25519)?.verifying_key();
+///
+/// let clients = PeerKeys::new([alice.clone()]);
+/// let server_config =
+///     alt_tls::server_config(&server_key, RawPublicKeyVerifier::only_set(clients.clone()))?;
+///
+/// // Later, with `server_config` in use and its session cache intact:
+/// clients.insert(&bob);
+/// clients.remove(&alice);
+/// # Ok::<(), alt_tls::Error>(())
+/// ```
+///
+/// A change applies to every full handshake that follows. It does not touch connections
+/// that are already open, and it does not stop a removed peer from *resuming* a session it
+/// already has: rustls does not consult the verifier on resumption, and a resumed session
+/// carries the identity from its original handshake. Where a removal must take effect at
+/// once, check [`PeerKeys::contains`] on [`crate::peer_public_key`] after each handshake
+/// (and close open connections yourself), or turn resumption off.
+#[cfg(feature = "std")]
+#[derive(Debug, Clone, Default)]
+pub struct PeerKeys(Arc<std::sync::RwLock<std::collections::HashSet<Vec<u8>>>>);
+
+#[cfg(feature = "std")]
+impl PeerKeys {
+    /// A set holding these keys
+    pub fn new(keys: impl IntoIterator<Item = VerifyingKey>) -> Self {
+        let set = PeerKeys::default();
+        set.replace(keys);
+        set
+    }
+
+    /// Add a key. Returns whether it was newly added.
+    pub fn insert(&self, key: &VerifyingKey) -> bool {
+        self.write().insert(key.to_spki().as_ref().to_vec())
+    }
+
+    /// Remove a key. Returns whether it was present.
+    pub fn remove(&self, key: &VerifyingKey) -> bool {
+        self.write().remove(key.to_spki().as_ref())
+    }
+
+    /// Replace the whole set, in one step
+    pub fn replace(&self, keys: impl IntoIterator<Item = VerifyingKey>) {
+        let keys = keys
+            .into_iter()
+            .map(|k| k.to_spki().as_ref().to_vec())
+            .collect();
+        *self.write() = keys;
+    }
+
+    /// Whether the set holds this key
+    pub fn contains(&self, key: &VerifyingKey) -> bool {
+        self.contains_spki(key.to_spki().as_ref())
+    }
+
+    /// The number of keys in the set
+    pub fn len(&self) -> usize {
+        self.read().len()
+    }
+
+    /// Whether the set is empty (and so accepts nobody)
+    pub fn is_empty(&self) -> bool {
+        self.read().is_empty()
+    }
+
+    fn contains_spki(&self, spki: &[u8]) -> bool {
+        self.read().contains(spki)
+    }
+
+    // Nothing here can panic while holding the lock, so it is never really poisoned
+
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, std::collections::HashSet<Vec<u8>>> {
+        self.0.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn write(&self) -> std::sync::RwLockWriteGuard<'_, std::collections::HashSet<Vec<u8>>> {
+        self.0.write().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 impl RawPublicKeyVerifier {
     /// Accept any peer key (the peer must still prove possession of the private key)
     pub fn any() -> Self {
         RawPublicKeyVerifier {
-            allowed: None,
+            allowed: Allowed::Any,
             algorithms: SignatureAlgorithm::ALL.to_vec(),
         }
     }
@@ -58,7 +162,20 @@ impl RawPublicKeyVerifier {
     /// expected once the handshake completes, before sending any application data.
     pub fn only(keys: impl IntoIterator<Item = VerifyingKey>) -> Self {
         RawPublicKeyVerifier {
-            allowed: Some(keys.into_iter().map(|k| k.to_spki()).collect()),
+            allowed: Allowed::Only(keys.into_iter().map(|k| k.to_spki()).collect()),
+            algorithms: SignatureAlgorithm::ALL.to_vec(),
+        }
+    }
+
+    /// Accept only peers presenting a key that is in `keys` at the time of the handshake.
+    ///
+    /// Like [`RawPublicKeyVerifier::only`] (including what it says about clients), but the
+    /// set can be changed afterwards without rebuilding the config, and so without losing
+    /// its session cache. See [`PeerKeys`] for what a change does and does not affect.
+    #[cfg(feature = "std")]
+    pub fn only_set(keys: PeerKeys) -> Self {
+        RawPublicKeyVerifier {
+            allowed: Allowed::Set(keys),
             algorithms: SignatureAlgorithm::ALL.to_vec(),
         }
     }
@@ -86,13 +203,19 @@ impl RawPublicKeyVerifier {
             ));
         }
 
-        match &self.allowed {
-            None => Ok(()),
-            // We don't need constant time compare, these are public keys
-            Some(allowed) if allowed.iter().any(|k| k.as_ref() == end_entity.as_ref()) => Ok(()),
-            Some(_) => Err(Error::InvalidCertificate(
+        // We don't need constant time compares, these are public keys
+        let allowed = match &self.allowed {
+            Allowed::Any => true,
+            Allowed::Only(keys) => keys.iter().any(|k| k.as_ref() == end_entity.as_ref()),
+            #[cfg(feature = "std")]
+            Allowed::Set(keys) => keys.contains_spki(end_entity.as_ref()),
+        };
+        if allowed {
+            Ok(())
+        } else {
+            Err(Error::InvalidCertificate(
                 CertificateError::ApplicationVerificationFailure,
-            )),
+            ))
         }
     }
 
@@ -202,7 +325,7 @@ impl ClientCertVerifier for RawPublicKeyVerifier {
     }
 
     fn client_auth_mandatory(&self) -> bool {
-        self.allowed.is_some()
+        !matches!(self.allowed, Allowed::Any)
     }
 
     fn requires_raw_public_keys(&self) -> bool {

@@ -57,6 +57,29 @@ another, and resumption stops working as each peer's tickets displace the other'
 `peer_public_key(&conn)` with the key you expected once the handshake completes, before
 sending any application data.
 
+### Changing the allowed peers
+
+`only()` fixes the list when the config is built. To change it while the config is in use,
+without rebuilding the config and so losing its session cache, use a `PeerKeys` set:
+
+```rust
+use alt_tls::{PeerKeys, RawPublicKeyVerifier};
+
+let clients = PeerKeys::new([alice]);
+let server_config =
+    alt_tls::server_config(&server_key, RawPublicKeyVerifier::only_set(clients.clone()))?;
+
+// Later:
+clients.insert(&bob);
+clients.remove(&alice);
+```
+
+A change applies to every full handshake that follows. It does not touch connections that
+are already open, and it does not stop a removed peer from *resuming* a session it already
+has: rustls does not consult the verifier on resumption. Where a removal must take effect
+at once, check `clients.contains(&key)` on the `peer_public_key()` of each new connection
+(and close open ones yourself), or turn resumption off.
+
 ### Choosing algorithms
 
 `server_config()` and `client_config()` use everything alt-tls supports. To choose the

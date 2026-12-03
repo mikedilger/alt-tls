@@ -68,6 +68,8 @@ mod policy;
 pub use policy::Policy;
 mod quic;
 mod rpk;
+#[cfg(feature = "std")]
+pub use rpk::PeerKeys;
 pub use rpk::RawPublicKeyVerifier;
 #[cfg(feature = "std")]
 mod ticketer;
