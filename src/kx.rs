@@ -1,6 +1,6 @@
 //! Key exchange groups for TLS 1.3
 //!
-//! * [`MLKEM1024`]: pure ML-KEM-1024 (FIPS 203), per draft-ietf-tls-mlkem
+//! * [`MLKEM1024`], [`MLKEM768`]: pure ML-KEM (FIPS 203), per draft-ietf-tls-mlkem
 //! * [`SECP384R1MLKEM1024`]: hybrid P-384 ECDHE + ML-KEM-1024, per draft-ietf-tls-ecdhe-mlkem
 //! * [`SECP521R1`], [`SECP384R1`]: classical NIST curve ECDHE (not post-quantum)
 //! * [`X25519`]: classical X25519 ECDHE (not post-quantum)
@@ -13,7 +13,6 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use ml_kem::kem::{Decapsulate, Encapsulate, Kem, KeyExport, TryKeyInit};
-use ml_kem::{MlKem1024, ml_kem_1024};
 use rustls::crypto::{ActiveKeyExchange, CompletedKeyExchange, SharedSecret, SupportedKxGroup};
 use rustls::ffdhe_groups::FfdheGroup;
 use rustls::{Error, NamedGroup, PeerMisbehaved, ProtocolVersion};
@@ -22,6 +21,8 @@ use rustls::{Error, NamedGroup, PeerMisbehaved, ProtocolVersion};
 /// rustls 0.23 does not name this group, so we use `NamedGroup::Unknown`.
 pub const SECP384R1MLKEM1024_CODEPOINT: u16 = 0x11ED;
 
+const MLKEM768_ENCAP_KEY_LEN: usize = 1184;
+const MLKEM768_CIPHERTEXT_LEN: usize = 1088;
 const MLKEM1024_ENCAP_KEY_LEN: usize = 1568;
 const MLKEM1024_CIPHERTEXT_LEN: usize = 1568;
 const SECP384R1_POINT_LEN: usize = 97; // uncompressed: 0x04 || X || Y
@@ -32,8 +33,17 @@ pub use crate::x25519::X25519;
 
 /// Key exchange groups offered by default, most preferred first: post-quantum first,
 /// then classical groups strongest first.
-pub static ALL_KX_GROUPS: &[&dyn SupportedKxGroup] =
-    &[MLKEM1024, SECP384R1MLKEM1024, SECP521R1, SECP384R1, X25519];
+pub static ALL_KX_GROUPS: &[&dyn SupportedKxGroup] = &[
+    MLKEM1024,
+    SECP384R1MLKEM1024,
+    MLKEM768,
+    SECP521R1,
+    SECP384R1,
+    X25519,
+];
+
+/// Pure ML-KEM-768 (NIST security category 3).
+pub static MLKEM768: &dyn SupportedKxGroup = &MlKem768Group;
 
 /// Pure ML-KEM-1024 (NIST security category 5; CNSA 2.0).
 pub static MLKEM1024: &dyn SupportedKxGroup = &MlKem1024Group;
@@ -55,93 +65,127 @@ fn rng() -> rand_core::UnwrapErr<getrandom::SysRng> {
 }
 
 // ---------------------------------------------------------------------------
-// ML-KEM-1024
+// ML-KEM-768 and ML-KEM-1024 (ML-KEM-1024 is also the post-quantum half of the hybrid)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug)]
-struct MlKem1024Group;
+macro_rules! ml_kem_group {
+    (
+        $group:ident, $active:ident, $kem:ident, $module:ident, $name:expr,
+        $encap_key_len:expr, $ciphertext_len:expr
+    ) => {
+        #[derive(Debug)]
+        struct $group;
 
-impl MlKem1024Group {
-    /// Server side: encapsulate to the client's encapsulation key.
-    /// Returns (ciphertext, shared secret).
-    fn encapsulate(client_share: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Error> {
-        if client_share.len() != MLKEM1024_ENCAP_KEY_LEN {
-            return Err(INVALID_KEY_SHARE);
+        impl $group {
+            /// Server side: encapsulate to the client's encapsulation key.
+            /// Returns (ciphertext, shared secret).
+            fn encapsulate(client_share: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Error> {
+                if client_share.len() != $encap_key_len {
+                    return Err(INVALID_KEY_SHARE);
+                }
+                // TryKeyInit performs the FIPS 203 encapsulation key modulus check
+                let ek = ml_kem::$module::EncapsulationKey::new_from_slice(client_share)
+                    .map_err(|_| INVALID_KEY_SHARE)?;
+                let (ct, ss) = ek.encapsulate_with_rng(&mut rng());
+                Ok((ct.to_vec(), ss.to_vec()))
+            }
+
+            fn generate() -> $active {
+                let (dk, ek) = ml_kem::$kem::generate_keypair_from_rng(&mut rng());
+                $active {
+                    pub_key: ek.to_bytes().to_vec(),
+                    dk,
+                }
+            }
         }
-        // TryKeyInit performs the FIPS 203 encapsulation key modulus check
-        let ek = ml_kem_1024::EncapsulationKey::new_from_slice(client_share)
-            .map_err(|_| INVALID_KEY_SHARE)?;
-        let (ct, ss) = ek.encapsulate_with_rng(&mut rng());
-        Ok((ct.to_vec(), ss.to_vec()))
-    }
-}
 
-impl SupportedKxGroup for MlKem1024Group {
-    fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, Error> {
-        let (dk, ek) = MlKem1024::generate_keypair_from_rng(&mut rng());
-        Ok(Box::new(ActiveMlKem1024 {
-            pub_key: ek.to_bytes().to_vec(),
-            dk,
-        }))
-    }
+        impl SupportedKxGroup for $group {
+            fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, Error> {
+                Ok(Box::new(Self::generate()))
+            }
 
-    fn start_and_complete(&self, client_share: &[u8]) -> Result<CompletedKeyExchange, Error> {
-        let (ct, ss) = Self::encapsulate(client_share)?;
-        Ok(CompletedKeyExchange {
-            group: self.name(),
-            pub_key: ct,
-            secret: SharedSecret::from(ss),
-        })
-    }
+            fn start_and_complete(
+                &self,
+                client_share: &[u8],
+            ) -> Result<CompletedKeyExchange, Error> {
+                let (ct, ss) = Self::encapsulate(client_share)?;
+                Ok(CompletedKeyExchange {
+                    group: self.name(),
+                    pub_key: ct,
+                    secret: SharedSecret::from(ss),
+                })
+            }
 
-    fn ffdhe_group(&self) -> Option<FfdheGroup<'static>> {
-        None
-    }
+            fn ffdhe_group(&self) -> Option<FfdheGroup<'static>> {
+                None
+            }
 
-    fn name(&self) -> NamedGroup {
-        NamedGroup::MLKEM1024
-    }
+            fn name(&self) -> NamedGroup {
+                $name
+            }
 
-    fn usable_for_version(&self, version: ProtocolVersion) -> bool {
-        version == ProtocolVersion::TLSv1_3
-    }
-}
-
-struct ActiveMlKem1024 {
-    dk: ml_kem_1024::DecapsulationKey,
-    pub_key: Vec<u8>,
-}
-
-impl ActiveMlKem1024 {
-    fn decapsulate(&self, ciphertext: &[u8]) -> Result<Vec<u8>, Error> {
-        if ciphertext.len() != MLKEM1024_CIPHERTEXT_LEN {
-            return Err(INVALID_KEY_SHARE);
+            fn usable_for_version(&self, version: ProtocolVersion) -> bool {
+                version == ProtocolVersion::TLSv1_3
+            }
         }
-        let ss = self
-            .dk
-            .decapsulate_slice(ciphertext)
-            .map_err(|_| INVALID_KEY_SHARE)?;
-        Ok(ss.to_vec())
-    }
+
+        struct $active {
+            dk: ml_kem::$module::DecapsulationKey,
+            pub_key: Vec<u8>,
+        }
+
+        impl $active {
+            fn decapsulate(&self, ciphertext: &[u8]) -> Result<Vec<u8>, Error> {
+                if ciphertext.len() != $ciphertext_len {
+                    return Err(INVALID_KEY_SHARE);
+                }
+                let ss = self
+                    .dk
+                    .decapsulate_slice(ciphertext)
+                    .map_err(|_| INVALID_KEY_SHARE)?;
+                Ok(ss.to_vec())
+            }
+        }
+
+        impl ActiveKeyExchange for $active {
+            fn complete(self: Box<Self>, peer_pub_key: &[u8]) -> Result<SharedSecret, Error> {
+                Ok(SharedSecret::from(self.decapsulate(peer_pub_key)?))
+            }
+
+            fn pub_key(&self) -> &[u8] {
+                &self.pub_key
+            }
+
+            fn ffdhe_group(&self) -> Option<FfdheGroup<'static>> {
+                None
+            }
+
+            fn group(&self) -> NamedGroup {
+                $name
+            }
+        }
+    };
 }
 
-impl ActiveKeyExchange for ActiveMlKem1024 {
-    fn complete(self: Box<Self>, peer_pub_key: &[u8]) -> Result<SharedSecret, Error> {
-        Ok(SharedSecret::from(self.decapsulate(peer_pub_key)?))
-    }
+ml_kem_group!(
+    MlKem768Group,
+    ActiveMlKem768,
+    MlKem768,
+    ml_kem_768,
+    NamedGroup::MLKEM768,
+    MLKEM768_ENCAP_KEY_LEN,
+    MLKEM768_CIPHERTEXT_LEN
+);
 
-    fn pub_key(&self) -> &[u8] {
-        &self.pub_key
-    }
-
-    fn ffdhe_group(&self) -> Option<FfdheGroup<'static>> {
-        None
-    }
-
-    fn group(&self) -> NamedGroup {
-        NamedGroup::MLKEM1024
-    }
-}
+ml_kem_group!(
+    MlKem1024Group,
+    ActiveMlKem1024,
+    MlKem1024,
+    ml_kem_1024,
+    NamedGroup::MLKEM1024,
+    MLKEM1024_ENCAP_KEY_LEN,
+    MLKEM1024_CIPHERTEXT_LEN
+);
 
 // ---------------------------------------------------------------------------
 // NIST curve ECDHE: P-384 and P-521 (P-384 is also the classical half of the hybrid)
@@ -259,11 +303,7 @@ struct Secp384r1MlKem1024Group;
 impl SupportedKxGroup for Secp384r1MlKem1024Group {
     fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, Error> {
         let ecdh = P384::start()?;
-        let (dk, ek) = MlKem1024::generate_keypair_from_rng(&mut rng());
-        let mlkem = ActiveMlKem1024 {
-            pub_key: ek.to_bytes().to_vec(),
-            dk,
-        };
+        let mlkem = MlKem1024Group::generate();
         let mut pub_key = Vec::with_capacity(SECP384R1_POINT_LEN + MLKEM1024_ENCAP_KEY_LEN);
         pub_key.extend_from_slice(&ecdh.pub_key);
         pub_key.extend_from_slice(&mlkem.pub_key);
@@ -356,6 +396,31 @@ mod tests {
         assert_eq!(server.pub_key.len(), server_len);
         let client_secret = client.complete(&server.pub_key).unwrap();
         assert_eq!(client_secret.secret_bytes(), server.secret.secret_bytes());
+    }
+
+    #[test]
+    fn mlkem768_roundtrip() {
+        roundtrip(MLKEM768, MLKEM768_ENCAP_KEY_LEN, MLKEM768_CIPHERTEXT_LEN);
+    }
+
+    #[test]
+    fn mlkem768_rejects_bad_shares() {
+        assert!(MLKEM768.start_and_complete(&[0u8; 10]).is_err());
+        // An all-0xFF encapsulation key fails the FIPS 203 modulus check
+        assert!(
+            MLKEM768
+                .start_and_complete(&[0xFFu8; MLKEM768_ENCAP_KEY_LEN])
+                .is_err()
+        );
+        // An ML-KEM-1024 key share is not an ML-KEM-768 one
+        let c = MLKEM1024.start().unwrap();
+        assert!(MLKEM768.start_and_complete(c.pub_key()).is_err());
+        // Nor is an ML-KEM-1024 ciphertext
+        let c = MLKEM768.start().unwrap();
+        let s = MLKEM1024
+            .start_and_complete(MLKEM1024.start().unwrap().pub_key())
+            .unwrap();
+        assert!(c.complete(&s.pub_key).is_err());
     }
 
     #[test]

@@ -650,6 +650,36 @@ fn test_data_transfer_chacha20sha512_x25519() {
     data_transfer(crate::TLS13_CHACHA20_POLY1305_SHA512, crate::kx::X25519);
 }
 
+#[test]
+fn test_data_transfer_blake3_mlkem768() {
+    data_transfer(crate::TLS13_CHACHA20_POLY1305_BLAKE3, crate::kx::MLKEM768);
+}
+
+#[test]
+fn test_data_transfer_chacha20_mlkem768() {
+    data_transfer(crate::TLS13_CHACHA20_POLY1305_SHA256, crate::kx::MLKEM768);
+}
+
+#[test]
+fn test_data_transfer_aes256_mlkem768() {
+    data_transfer(crate::TLS13_AES_256_GCM_SHA384, crate::kx::MLKEM768);
+}
+
+#[test]
+fn test_data_transfer_aes128_mlkem768() {
+    data_transfer(crate::TLS13_AES_128_GCM_SHA256, crate::kx::MLKEM768);
+}
+
+#[test]
+fn test_data_transfer_aes256sha512_mlkem768() {
+    data_transfer(crate::TLS13_AES_256_GCM_SHA512, crate::kx::MLKEM768);
+}
+
+#[test]
+fn test_data_transfer_chacha20sha512_mlkem768() {
+    data_transfer(crate::TLS13_CHACHA20_POLY1305_SHA512, crate::kx::MLKEM768);
+}
+
 /// Mutually authenticate, then transfer data both ways, using exactly this cipher
 /// suite and key exchange group
 fn data_transfer(
