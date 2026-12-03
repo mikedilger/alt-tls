@@ -253,6 +253,7 @@ fn test_data_transfer() {
 
     let len = received.len();
     eprintln!("Received {len} bytes");
+    assert_eq!(len, 99 * LEN, "Did not receive all the data");
     let proper: Vec<u8> = (0..len).map(|i| (i % 256) as u8).collect();
 
     tls.write_all(b"BYE").unwrap();
