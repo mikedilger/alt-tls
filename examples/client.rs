@@ -1,31 +1,32 @@
+//! Connects to `examples/server.rs` with TLS 1.3, trusting only the server's
+//! known public key.
+
 use alt_tls::RawPublicKeyVerifier;
 use std::io::{Read, Write, stdout};
 use std::net::TcpStream;
 use std::sync::Arc;
 
-const PORT: u32 = 4433;
+const PORT: u16 = 4433;
 
-// The public key of examples/server.rs
-const SERVER_PUBLIC_KEY_PEM: &str = "
------BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEATOXHLpRvDeOfQxrjcciymz2e7JkuccU/t59wIsDy0KA=
------END PUBLIC KEY-----
-";
+// The server is identified by its public key alone: no certificate, no CA, no name.
+const SERVER_PUBLIC_KEY_PEM: &str = include_str!("server_public_key.pem");
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     env_logger::init();
 
-    // The server is identified by its public key alone: no certificate, no CA, no name.
-    let server_public_key = alt_tls::public_key_from_pem(SERVER_PUBLIC_KEY_PEM)?;
+    let server_key = alt_tls::public_key_from_pem(SERVER_PUBLIC_KEY_PEM)?;
+
+    // The client authenticates too, with a throwaway identity
+    let client_key = alt_tls::generate_signing_key()?;
 
     let mut client_config =
-        alt_tls::client_config(None, RawPublicKeyVerifier::only([server_public_key]))?;
+        alt_tls::client_config(Some(&client_key), RawPublicKeyVerifier::only([server_key]))?;
     client_config.key_log = Arc::new(rustls::KeyLogFile::new());
-    let client_config = Arc::new(client_config);
 
-    let server_name = "localhost".try_into().unwrap();
-    let mut conn = rustls::ClientConnection::new(client_config.clone(), server_name).unwrap();
-    let mut sock = TcpStream::connect(format!("[::]:{}", PORT)).unwrap();
+    // The server name is not used for authentication with raw public keys
+    let server_name = "localhost".try_into()?;
+    let mut conn = rustls::ClientConnection::new(Arc::new(client_config), server_name)?;
+    let mut sock = TcpStream::connect(("::1", PORT))?;
     let mut tls = rustls::Stream::new(&mut conn, &mut sock);
     tls.write_all(
         concat!(
@@ -36,18 +37,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "\r\n"
         )
         .as_bytes(),
-    )
-    .unwrap();
-    let ciphersuite = tls.conn.negotiated_cipher_suite().unwrap();
-    writeln!(
-        &mut std::io::stderr(),
-        "Current ciphersuite: {:?}",
-        ciphersuite.suite()
-    )
-    .unwrap();
+    )?;
+
+    eprintln!(
+        "Cipher suite: {:?}, key exchange: {:?}",
+        tls.conn.negotiated_cipher_suite().map(|s| s.suite()),
+        tls.conn.negotiated_key_exchange_group().map(|g| g.name()),
+    );
+
     let mut plaintext = Vec::new();
-    tls.read_to_end(&mut plaintext).unwrap();
-    stdout().write_all(&plaintext).unwrap();
+    tls.read_to_end(&mut plaintext)?;
+    stdout().write_all(&plaintext)?;
 
     Ok(())
 }
