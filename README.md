@@ -9,6 +9,9 @@ for hashing and HMAC substitution.
 Two binaries are provided: `generate_ed25519_identity` and `import_ed25519_identity`
 which generate (or import from hex) ed25519 secret signing key identities, and outputs
 the key in hex and in PEM, along with the public key in hex and as SubjectPublicKeyInfo PEM.
+The same conversions are available in the library: `generate_signing_key()`,
+`signing_key_from_seed()`, `signing_key_to_pem()` / `signing_key_from_pem()`, and
+`public_key_to_pem()` / `public_key_from_pem()`.
 
 There are no certificates. Peers authenticate with RFC 7250 raw public keys: a peer's
 identity *is* its public key. Use `RawPublicKeyVerifier::only([keys])` to accept only

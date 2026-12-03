@@ -2,7 +2,8 @@ use alloc::{boxed::Box, format, string::ToString, sync::Arc, vec::Vec};
 
 use pkcs8::DecodePrivateKey;
 use rustls::pki_types::{
-    AlgorithmIdentifier, InvalidSignature, PrivateKeyDer, SignatureVerificationAlgorithm, alg_id,
+    AlgorithmIdentifier, InvalidSignature, PrivateKeyDer, SignatureVerificationAlgorithm,
+    SubjectPublicKeyInfoDer, alg_id,
 };
 use rustls::sign::{Signer, SigningKey};
 use rustls::{SignatureAlgorithm, SignatureScheme};
@@ -41,6 +42,10 @@ impl SigningKey for Ed25519Signer {
         } else {
             None
         }
+    }
+
+    fn public_key(&self) -> Option<SubjectPublicKeyInfoDer<'_>> {
+        Some(crate::public_key_spki(&self.0.verifying_key()))
     }
 
     fn algorithm(&self) -> SignatureAlgorithm {

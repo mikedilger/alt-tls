@@ -4,15 +4,38 @@ use std::sync::Arc;
 use crate::{RawPublicKeyVerifier, SigningKey};
 
 fn generate_signing_key() -> SigningKey {
-    let mut csprng = rand_core::UnwrapErr(getrandom::SysRng);
-    SigningKey::generate(&mut csprng)
+    crate::generate_signing_key().unwrap()
 }
 
 #[test]
-fn test_spki_conversions() {
+fn test_key_conversions() {
     use ed25519_dalek::pkcs8::EncodePublicKey;
 
-    let vk = generate_signing_key().verifying_key();
+    let sk = generate_signing_key();
+    let vk = sk.verifying_key();
+
+    // seed roundtrip
+    let seed = crate::signing_key_seed(&sk);
+    assert_eq!(crate::signing_key_from_seed(&seed).verifying_key(), vk);
+
+    // private PEM roundtrip
+    let pem = crate::signing_key_to_pem(&sk).unwrap();
+    assert!(pem.starts_with("-----BEGIN PRIVATE KEY-----"));
+    assert_eq!(
+        crate::signing_key_from_pem(&pem).unwrap().verifying_key(),
+        vk
+    );
+
+    // private DER loads through the rustls KeyProvider
+    let der = crate::signing_key_to_der(&sk).unwrap();
+    use rustls::crypto::KeyProvider;
+    let loaded = crate::Provider.load_private_key(der).unwrap();
+    assert_eq!(loaded.public_key().unwrap(), crate::public_key_spki(&vk));
+
+    // public PEM roundtrip
+    let pub_pem = crate::public_key_to_pem(&vk).unwrap();
+    assert!(pub_pem.starts_with("-----BEGIN PUBLIC KEY-----"));
+    assert_eq!(crate::public_key_from_pem(&pub_pem).unwrap(), vk);
 
     // Our SPKI matches ed25519-dalek's encoding, and round trips
     let spki = crate::public_key_spki(&vk);

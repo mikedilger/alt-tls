@@ -1,19 +1,23 @@
-use alt_tls::{RawPublicKeyVerifier, VerifyingKey};
+use alt_tls::RawPublicKeyVerifier;
 use std::io::{Read, Write, stdout};
 use std::net::TcpStream;
 use std::sync::Arc;
 
 const PORT: u32 = 4433;
 
+// The public key of examples/server.rs
+const SERVER_PUBLIC_KEY_PEM: &str = "
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEATOXHLpRvDeOfQxrjcciymz2e7JkuccU/t59wIsDy0KA=
+-----END PUBLIC KEY-----
+";
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     env_logger::init();
 
     // The server is identified by its public key alone: no certificate, no CA, no name.
-    let server_public_key = VerifyingKey::from_bytes(
-        &hex::decode("4ce5c72e946f0de39f431ae371c8b29b3d9eec992e71c53fb79f7022c0f2d0a0")?
-            .try_into()
-            .map_err(|_| "bad key length")?,
-    )?;
+    let server_public_key = alt_tls::public_key_from_pem(SERVER_PUBLIC_KEY_PEM)?;
+
     let mut client_config =
         alt_tls::client_config(None, RawPublicKeyVerifier::only([server_public_key]))?;
     client_config.key_log = Arc::new(rustls::KeyLogFile::new());

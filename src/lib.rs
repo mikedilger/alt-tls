@@ -4,6 +4,7 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
+use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec;
 
@@ -25,8 +26,9 @@ mod x25519;
 #[cfg(test)]
 mod test;
 
-use ed25519_dalek::pkcs8::DecodePublicKey;
+use ed25519_dalek::pkcs8::spki::der::pem::LineEnding;
 pub use ed25519_dalek::pkcs8::spki::der::zeroize::Zeroizing;
+use ed25519_dalek::pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey};
 pub use ed25519_dalek::{SigningKey, VerifyingKey};
 use rustls::SignatureScheme;
 #[cfg(feature = "std")]
@@ -39,6 +41,39 @@ use rustls::sign::CertifiedKey;
 #[cfg(feature = "std")]
 use rustls::{ClientConfig, ServerConfig};
 
+/// Generate a new random Ed25519 identity
+pub fn generate_signing_key() -> Result<SigningKey, Error> {
+    let mut seed = Zeroizing::new([0u8; 32]);
+    fill_random(seed.as_mut_slice())?;
+    Ok(signing_key_from_seed(&seed))
+}
+
+/// Derive an Ed25519 signing key from its 32-byte seed (the RFC 8032 private key)
+pub fn signing_key_from_seed(seed: &[u8; 32]) -> SigningKey {
+    SigningKey::from_bytes(seed)
+}
+
+/// The 32-byte seed from which this signing key is derived. Keep it secret.
+pub fn signing_key_seed(key: &SigningKey) -> Zeroizing<[u8; 32]> {
+    Zeroizing::new(key.to_bytes())
+}
+
+/// Encode a signing key as PKCS#8 PEM
+pub fn signing_key_to_pem(key: &SigningKey) -> Result<Zeroizing<String>, Error> {
+    Ok(key.to_pkcs8_pem(LineEnding::LF)?)
+}
+
+/// Decode a signing key from PKCS#8 PEM
+pub fn signing_key_from_pem(pem: &str) -> Result<SigningKey, Error> {
+    Ok(SigningKey::from_pkcs8_pem(pem)?)
+}
+
+/// Encode a signing key as PKCS#8 DER, as rustls uses
+pub fn signing_key_to_der(key: &SigningKey) -> Result<PrivateKeyDer<'static>, Error> {
+    let doc = key.to_pkcs8_der()?;
+    Ok(PrivateKeyDer::Pkcs8(doc.as_bytes().to_vec().into()))
+}
+
 /// The SubjectPublicKeyInfo DER of a public key. This is exactly what is sent on the
 /// wire as an RFC 7250 raw public key.
 pub fn public_key_spki(key: &VerifyingKey) -> SubjectPublicKeyInfoDer<'static> {
@@ -48,6 +83,16 @@ pub fn public_key_spki(key: &VerifyingKey) -> SubjectPublicKeyInfoDer<'static> {
 /// Parse an Ed25519 public key from SubjectPublicKeyInfo DER
 pub fn public_key_from_spki(spki: &[u8]) -> Result<VerifyingKey, Error> {
     Ok(VerifyingKey::from_public_key_der(spki)?)
+}
+
+/// Encode a public key as SubjectPublicKeyInfo PEM ("PUBLIC KEY")
+pub fn public_key_to_pem(key: &VerifyingKey) -> Result<String, Error> {
+    Ok(key.to_public_key_pem(LineEnding::LF)?)
+}
+
+/// Decode a public key from SubjectPublicKeyInfo PEM ("PUBLIC KEY")
+pub fn public_key_from_pem(pem: &str) -> Result<VerifyingKey, Error> {
+    Ok(VerifyingKey::from_public_key_pem(pem)?)
 }
 
 /// A rustls `CertifiedKey` presenting `key` as an RFC 7250 raw public key

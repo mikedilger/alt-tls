@@ -1,5 +1,4 @@
-use alt_tls::{RawPublicKeyVerifier, SigningKey};
-use ed25519_dalek::pkcs8::DecodePrivateKey;
+use alt_tls::RawPublicKeyVerifier;
 use rustls::server::Acceptor;
 use std::io::Write;
 use std::sync::Arc;
@@ -23,7 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     env_logger::init();
 
     let server_config = {
-        let signing_key = SigningKey::from_pkcs8_pem(PRIVATE_KEY_PEM)?;
+        let signing_key = alt_tls::signing_key_from_pem(PRIVATE_KEY_PEM)?;
 
         // Present our public key as an RFC 7250 raw public key, not a certificate.
         // Clients may optionally authenticate with any key.
