@@ -234,6 +234,10 @@ impl HeaderProtectionKey for QuicHeaderKey {
 impl QuicHeaderKey {
     /// Generate a new QUIC Header Protection mask.
     pub fn new_mask(&self, sample: &[u8]) -> Result<[u8; 5], Error> {
+        // All three algorithms take a 16 byte sample (`sample_len()`)
+        let sample: [u8; TAG_LEN] = sample
+            .try_into()
+            .map_err(|_| Error::General("sample of invalid length".into()))?;
         let mut out: [u8; 5] = [0; 5];
         match self.algorithm {
             QuicAlgorithm::ChaCha => {
@@ -253,18 +257,18 @@ impl QuicHeaderKey {
                 use aes_gcm::aes::cipher::{BlockCipherEncrypt, KeyInit};
                 let c = Aes128::new_from_slice(self.key.as_ref())
                     .map_err(|_| Error::General("bad key length".into()))?;
-                let mut sample: [u8; 16] = sample.try_into().unwrap();
-                c.encrypt_block((&mut sample).into());
-                out.copy_from_slice(&sample[..5]);
+                let mut block = sample;
+                c.encrypt_block((&mut block).into());
+                out.copy_from_slice(&block[..5]);
             }
             QuicAlgorithm::Aes256 => {
                 use aes_gcm::aes::Aes256;
                 use aes_gcm::aes::cipher::{BlockCipherEncrypt, KeyInit};
                 let c = Aes256::new_from_slice(self.key.as_ref())
                     .map_err(|_| Error::General("bad key length".into()))?;
-                let mut sample: [u8; 16] = sample.try_into().unwrap();
-                c.encrypt_block((&mut sample).into());
-                out.copy_from_slice(&sample[..5]);
+                let mut block = sample;
+                c.encrypt_block((&mut block).into());
+                out.copy_from_slice(&block[..5]);
             }
         }
         Ok(out)
@@ -280,9 +284,7 @@ impl QuicHeaderKey {
         // This implements "Header Protection Application" almost verbatim.
         // <https://datatracker.ietf.org/doc/html/rfc9001#section-5.4.1>
 
-        let mask = self
-            .new_mask(sample)
-            .map_err(|_| Error::General("sample of invalid length".into()))?;
+        let mask = self.new_mask(sample)?;
 
         // The `unwrap()` will not panic because `new_mask` returns a
         // non-empty result.
@@ -432,6 +434,38 @@ mod tests {
 
         // Test packet decryption
         assert_eq!(&payload[0..1], rfc_payload);
+    }
+
+    #[test]
+    fn header_protection_rejects_bad_sample_length() {
+        for (alg, key_len) in [
+            (QuicAlgorithm::ChaCha, 32),
+            (QuicAlgorithm::Aes128, 16),
+            (QuicAlgorithm::Aes256, 32),
+        ] {
+            let mut key = [7u8; 32];
+            key[key_len..].fill(0);
+            let hp = alg.header_protection_key(key.into());
+            for len in [0, 3, 8, 15, 17, 32] {
+                let sample = [0u8; 32];
+                let mut first = 0x40u8;
+                let mut pn = [1u8, 2, 3, 4];
+                assert!(
+                    hp.encrypt_in_place(&sample[..len], &mut first, &mut pn)
+                        .is_err()
+                );
+                assert!(
+                    hp.decrypt_in_place(&sample[..len], &mut first, &mut pn)
+                        .is_err()
+                );
+                // Nothing is modified on error
+                assert_eq!((first, pn), (0x40, [1, 2, 3, 4]));
+            }
+            let mut first = 0x40u8;
+            let mut pn = [1u8, 2, 3, 4];
+            hp.encrypt_in_place(&[0u8; 16], &mut first, &mut pn)
+                .unwrap();
+        }
     }
 
     // taken from rustls-openssl
