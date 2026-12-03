@@ -146,8 +146,8 @@ pub static ALL_CIPHER_SUITES: &[rustls::SupportedCipherSuite] = &[
 
 impl rustls::crypto::SecureRandom for Provider {
     fn fill(&self, bytes: &mut [u8]) -> Result<(), rustls::crypto::GetRandomFailed> {
-        use rand_core::RngCore;
-        rand_core::OsRng
+        use rand_core::TryRng;
+        getrandom::SysRng
             .try_fill_bytes(bytes)
             .map_err(|_| rustls::crypto::GetRandomFailed)
     }

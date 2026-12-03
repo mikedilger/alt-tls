@@ -1,7 +1,6 @@
 use ed25519_dalek::SigningKey;
 use ed25519_dalek::pkcs8::EncodePrivateKey;
 use ed25519_dalek::pkcs8::spki::der::pem::LineEnding;
-use rand_core::OsRng;
 use std::ops::Deref;
 
 #[cfg(target_os = "windows")]
@@ -14,7 +13,7 @@ const LINE_ENDING: LineEnding = LineEnding::LF;
 fn main() {
     eprintln!("WARNING: This just prints secrets to your console. Use as example only.\n");
 
-    let mut csprng = OsRng;
+    let mut csprng = rand_core::UnwrapErr(getrandom::SysRng);
     let signing_key = SigningKey::generate(&mut csprng);
     println!(
         "PRIVATE SIGNING KEY (hex):\n{}\n",

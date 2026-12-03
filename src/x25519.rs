@@ -42,7 +42,9 @@ pub struct X25519;
 
 impl crypto::SupportedKxGroup for X25519 {
     fn start(&self) -> Result<Box<dyn crypto::ActiveKeyExchange>, rustls::Error> {
-        let priv_key = x25519_dalek::EphemeralSecret::random_from_rng(rand_core::OsRng);
+        let priv_key = x25519_dalek::EphemeralSecret::random_from_rng(&mut rand_core::UnwrapErr(
+            getrandom::SysRng,
+        ));
         Ok(Box::new(KeyExchange {
             pub_key: (&priv_key).into(),
             priv_key,

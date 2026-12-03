@@ -2,7 +2,7 @@
 fn test_key_and_cert_conversions() {
     use ed25519_dalek::SigningKey;
 
-    let mut csprng = rand_core::OsRng;
+    let mut csprng = rand_core::UnwrapErr(getrandom::SysRng);
     let signing_key = SigningKey::generate(&mut csprng);
 
     let (certificate_der, _private_key_der) =
@@ -22,7 +22,7 @@ fn test_data_transfer() {
 
     pub const ALPN: &[u8] = b"testing";
 
-    let mut csprng = rand_core::OsRng;
+    let mut csprng = rand_core::UnwrapErr(getrandom::SysRng);
 
     let server_signing_key = ed25519_dalek::SigningKey::generate(&mut csprng);
     let server_verifying_key = server_signing_key.verifying_key();
