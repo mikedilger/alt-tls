@@ -8,6 +8,10 @@ use hpke_rs_rust_crypto::HpkeRustCrypto;
 use rustls::crypto::hpke::{
     EncapsulatedSecret, Hpke, HpkeOpener, HpkePrivateKey, HpkePublicKey, HpkeSealer, HpkeSuite,
 };
+// rustls 0.23 has no public path to these types, although the public `HpkeSuite` has
+// public fields of them: `rustls::internal` is the only way to name them (rustls' own
+// provider example does the same). rustls 0.24 moves them to `rustls::crypto::hpke`.
+// They are used only in this file.
 use rustls::internal::msgs::enums::{
     HpkeAead as HpkeAeadId, HpkeKdf as HpkeKdfId, HpkeKem as HpkeKemId,
 };
