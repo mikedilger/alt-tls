@@ -2,9 +2,10 @@ use alloc::boxed::Box;
 use rustls::crypto as rc;
 use sha2::Digest;
 
-// We currently use a 'reserved for private use' number. Get one assigned.
+// The TLS HashAlgorithm number we use for BLAKE3. IANA has assigned none: this is from its
+// 'reserved for private use' range (224-255).
 // See: https://www.iana.org/assignments/tls-parameters/tls-parameters.xml#tls-parameters-18
-const IANA_BLAKE3_HASH_ALGORITHM_CODE: u8 = 230;
+const PRIVATE_BLAKE3_HASH_ALGORITHM: u8 = 230;
 
 /// Supported Hash algorithms.
 #[derive(Clone, Copy, Debug)]
@@ -49,7 +50,7 @@ impl rc::hash::Hash for Algorithm {
 
     fn algorithm(&self) -> rc::hash::HashAlgorithm {
         match &self {
-            Algorithm::Blake3 => rc::hash::HashAlgorithm::Unknown(IANA_BLAKE3_HASH_ALGORITHM_CODE),
+            Algorithm::Blake3 => rc::hash::HashAlgorithm::Unknown(PRIVATE_BLAKE3_HASH_ALGORITHM),
             Algorithm::Sha256 => rc::hash::HashAlgorithm::SHA256,
             Algorithm::Sha384 => rc::hash::HashAlgorithm::SHA384,
             Algorithm::Sha512 => rc::hash::HashAlgorithm::SHA512,

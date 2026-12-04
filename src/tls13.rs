@@ -2,12 +2,10 @@ use crate::{aead, hash, hmac, quic};
 pub use rustls::SupportedCipherSuite;
 use rustls::{CipherSuite, CipherSuiteCommon, Tls13CipherSuite};
 
-// We currently use a 'reserved for private use' number. Get one assigned.
+// Codepoints for the non-standard cipher suites, which only interoperate with alt-tls. IANA
+// has assigned none: these are from its 'reserved for private use' range (0xFF00-0xFFFF).
 // See: https://www.iana.org/assignments/tls-parameters/tls-parameters.xml#tls-parameters-4
-pub(crate) const IANA_CIPHER_SUITE: u16 = 0xFFED;
-
-// Also 'reserved for private use': the non-standard SHA-512 suites. TLS 1.3 defines no
-// SHA-512 cipher suites, so these only interoperate with alt-tls.
+const PRIVATE_CHACHA20_POLY1305_BLAKE3: u16 = 0xFFED;
 const PRIVATE_AES_256_GCM_SHA512: u16 = 0xFFEE;
 const PRIVATE_CHACHA20_POLY1305_SHA512: u16 = 0xFFEF;
 
@@ -20,7 +18,7 @@ pub static TLS13_CHACHA20_POLY1305_BLAKE3: SupportedCipherSuite =
 
 pub(crate) static TLS13_CHACHA20_POLY1305_BLAKE3_INTERNAL: Tls13CipherSuite = Tls13CipherSuite {
     common: CipherSuiteCommon {
-        suite: CipherSuite::Unknown(IANA_CIPHER_SUITE),
+        suite: CipherSuite::Unknown(PRIVATE_CHACHA20_POLY1305_BLAKE3),
         hash_provider: &hash::Algorithm::Blake3,
         confidentiality_limit: u64::MAX,
     },
