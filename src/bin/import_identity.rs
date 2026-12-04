@@ -16,7 +16,7 @@ fn main() {
 
     eprintln!("WARNING: This just prints secrets to your console. Use as example only.\n");
 
-    let seed = hex::decode(seed_hex.trim()).expect("seed must be hex");
+    let seed = hex_decode(seed_hex.trim()).expect("seed must be hex");
     let signing_key = SigningKey::from_seed(algorithm, &seed)
         .expect("seed must be the right length (and, for ECDSA, in range)");
     print_identity(&signing_key);
@@ -41,11 +41,11 @@ fn print_identity(signing_key: &SigningKey) {
     println!("ALGORITHM: {:?}\n", signing_key.algorithm());
     println!(
         "PRIVATE SIGNING KEY SEED (hex):\n{}\n",
-        hex::encode(&*signing_key.seed())
+        hex_encode(&signing_key.seed())
     );
     println!(
         "PUBLIC VERIFYING KEY (hex):\n{}\n",
-        hex::encode(verifying_key.to_bytes())
+        hex_encode(&verifying_key.to_bytes())
     );
     println!(
         "PRIVATE SIGNING KEY (pem, pkcs8):\n{}",
@@ -55,4 +55,20 @@ fn print_identity(signing_key: &SigningKey) {
         "PUBLIC VERIFYING KEY (pem, spki):\n{}",
         verifying_key.to_pem().unwrap()
     );
+}
+
+/// Lowercase hex. (Written out here so that the library need not depend on a hex crate
+/// just for these binaries.)
+fn hex_encode(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn hex_decode(hex: &str) -> Option<Vec<u8>> {
+    if !hex.is_ascii() || !hex.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
+        .collect()
 }

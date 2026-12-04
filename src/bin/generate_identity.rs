@@ -36,11 +36,11 @@ fn print_identity(signing_key: &SigningKey) {
     println!("ALGORITHM: {:?}\n", signing_key.algorithm());
     println!(
         "PRIVATE SIGNING KEY SEED (hex):\n{}\n",
-        hex::encode(&*signing_key.seed())
+        hex_encode(&signing_key.seed())
     );
     println!(
         "PUBLIC VERIFYING KEY (hex):\n{}\n",
-        hex::encode(verifying_key.to_bytes())
+        hex_encode(&verifying_key.to_bytes())
     );
     println!(
         "PRIVATE SIGNING KEY (pem, pkcs8):\n{}",
@@ -50,4 +50,10 @@ fn print_identity(signing_key: &SigningKey) {
         "PUBLIC VERIFYING KEY (pem, spki):\n{}",
         verifying_key.to_pem().unwrap()
     );
+}
+
+/// Lowercase hex. (Written out here so that the library need not depend on a hex crate
+/// just for these binaries.)
+fn hex_encode(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
