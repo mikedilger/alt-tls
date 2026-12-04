@@ -15,6 +15,11 @@ pub enum Error {
     UnsupportedAlgorithm,
     /// The key material is invalid (e.g. the wrong length)
     InvalidKey,
+    /// An ML-DSA private key in RFC 9881's `expandedKey` form, which has no seed. alt-tls
+    /// needs the seed: use a key stored in the `seed` or `both` form. The seed cannot be
+    /// recovered from an expanded key, so a key that was only ever stored expanded must be
+    /// replaced.
+    MlDsaExpandedKeyOnly,
     /// A [`crate::Policy`] has no cipher suites, key exchange groups or signature
     /// algorithms
     EmptyPolicy,
@@ -32,6 +37,7 @@ impl core::error::Error for Error {
             Error::Random
             | Error::UnsupportedAlgorithm
             | Error::InvalidKey
+            | Error::MlDsaExpandedKeyOnly
             | Error::EmptyPolicy => None,
         }
     }
@@ -46,6 +52,11 @@ impl fmt::Display for Error {
             Error::Random => write!(f, "random number generator failure"),
             Error::UnsupportedAlgorithm => write!(f, "unsupported key algorithm"),
             Error::InvalidKey => write!(f, "invalid key"),
+            Error::MlDsaExpandedKeyOnly => write!(
+                f,
+                "ML-DSA private key is in the expanded form without its seed, which is not \
+                 supported: use a key stored in the seed or both form (RFC 9881)"
+            ),
             Error::EmptyPolicy => write!(
                 f,
                 "policy needs at least one cipher suite, key exchange group and signature algorithm"

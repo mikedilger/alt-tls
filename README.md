@@ -128,7 +128,8 @@ ML-DSA keys and signatures are large, more so at the higher security levels:
 Private keys are serialized as PKCS#8, and public keys as SubjectPublicKeyInfo (exactly what
 is sent on the wire as a raw public key); decoding detects the algorithm. ML-DSA private
 keys are written in RFC 9881's seed form; the seed and "both" forms (OpenSSL's default) are
-read.
+read. The expanded-only form is refused with `Error::MlDsaExpandedKeyOnly`: it has no seed,
+and the seed cannot be recovered from it.
 
 * `SigningKey::generate(alg)`, `SigningKey::from_seed(alg, seed)` / `seed()`
 * `SigningKey::to_pem()` / `from_pem()`, `to_pkcs8_der()` / `from_pkcs8_der()`

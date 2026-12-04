@@ -20,6 +20,10 @@ use rustls::{SignatureAlgorithm, SignatureScheme};
 /// TLS uses an empty ML-DSA context string
 const TLS_CONTEXT: &[u8] = b"";
 
+/// The DER tag of RFC 9881's `expandedKey` private key form (an OCTET STRING). The `seed`
+/// form is tagged [0] and the `both` form is a SEQUENCE.
+const EXPANDED_KEY_TAG: u8 = 0x04;
+
 macro_rules! ml_dsa_scheme {
     (
         $name:literal, $params:ident, $variant:ident, $scheme:expr, $alg_id:expr,
@@ -37,8 +41,9 @@ macro_rules! ml_dsa_scheme {
         /// RFC 9881 allows three private key forms: `seed`, `expandedKey`, or `both`. We
         /// accept `seed` (which we also write) and `both` (OpenSSL's default). For `both`,
         /// we check that the expanded key really derives from the seed, as RFC 9881
-        /// requires. `expandedKey` alone is rejected: it has no seed, and we always keep
-        /// the seed.
+        /// requires. `expandedKey` alone is rejected with
+        /// [`crate::Error::MlDsaExpandedKeyOnly`]: it has no seed, and we always keep the
+        /// seed.
         pub(crate) fn $decode_pkcs8(der: &[u8]) -> Result<$signing_key, crate::Error> {
             use pkcs8::der::asn1::OctetStringRef;
             use pkcs8::der::{Reader, SliceReader};
@@ -51,6 +56,11 @@ macro_rules! ml_dsa_scheme {
             // The both form:
             // SEQUENCE { seed OCTET STRING (SIZE (32)), expandedKey OCTET STRING }
             let info = pkcs8::PrivateKeyInfoRef::try_from(der)?;
+            // The expandedKey form is a bare OCTET STRING: say what is wrong with it,
+            // rather than fail to parse it as the SEQUENCE of the both form
+            if info.private_key.as_bytes().first() == Some(&EXPANDED_KEY_TAG) {
+                return Err(crate::Error::MlDsaExpandedKeyOnly);
+            }
             let mut reader = SliceReader::new(info.private_key.as_bytes())?;
             let (seed, expanded) = reader.sequence(|r| {
                 let seed: &OctetStringRef = r.decode()?;
@@ -222,6 +232,53 @@ ml_dsa_scheme!(
 mod tests {
     use super::*;
     use crate::SignatureAlgorithm as Alg;
+
+    /// A DER element: tag, length, content
+    fn der(tag: u8, content: &[u8]) -> Vec<u8> {
+        let mut out = alloc::vec![tag];
+        match content.len() {
+            n @ 0..=0x7F => out.push(n as u8),
+            n @ 0x80..=0xFF => out.extend([0x81, n as u8]),
+            n => out.extend([0x82, (n >> 8) as u8, n as u8]),
+        }
+        out.extend_from_slice(content);
+        out
+    }
+
+    #[test]
+    fn expanded_key_only_is_explained() {
+        // Rebuild each key's PKCS#8 with RFC 9881's expandedKey form in place of the seed
+        macro_rules! check {
+            ($variant:ident, $alg:expr) => {{
+                let key = crate::SigningKey::generate($alg).unwrap();
+                let crate::SigningKey::$variant(sk) = &key else {
+                    unreachable!()
+                };
+                #[allow(deprecated)]
+                let expanded = sk.expanded_key().to_expanded();
+                let pkcs8 = key.to_pkcs8_der().unwrap();
+                let info = pkcs8::PrivateKeyInfoRef::try_from(pkcs8.secret_der()).unwrap();
+                let oid = der(0x06, info.algorithm.oid.as_bytes());
+                let mut body = der(0x02, &[0]); // version
+                body.extend(der(0x30, &oid)); // algorithm
+                body.extend(der(0x04, &der(EXPANDED_KEY_TAG, &expanded))); // privateKey
+                let expanded_only = der(0x30, &body);
+
+                let err = crate::SigningKey::from_pkcs8_der(&expanded_only).unwrap_err();
+                assert!(matches!(err, crate::Error::MlDsaExpandedKeyOnly), "{err:?}");
+                assert!(alloc::format!("{err}").contains("seed"), "{err}");
+
+                // Loading it through the rustls `KeyProvider` explains it too
+                use rustls::crypto::KeyProvider;
+                let der = PrivateKeyDer::Pkcs8(expanded_only.into());
+                let err = crate::Provider.load_private_key(der).unwrap_err();
+                assert!(alloc::format!("{err}").contains("seed"), "{err}");
+            }};
+        }
+        check!(MlDsa44, Alg::MlDsa44);
+        check!(MlDsa65, Alg::MlDsa65);
+        check!(MlDsa87, Alg::MlDsa87);
+    }
 
     #[test]
     fn sign_verify() {
