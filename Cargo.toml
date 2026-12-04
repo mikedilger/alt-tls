@@ -27,7 +27,6 @@ hmac = { version = "0.13", features = [ "zeroize" ] }
 hpke-rs = "0.8"
 hpke-rs-crypto = "0.8"
 hpke-rs-rust-crypto = { version = "0.8", features = [ "experimental" ] }  # ML-KEM HPKE is behind "experimental"
-paste = { version = "1.0", default-features = false }
 pkcs8 = { version = "0.11", features = [ "pem", "alloc" ] }
 rand_core = "0.10"
 rustls = { version = "0.23", default-features = false, features = [ "logging" ] }
