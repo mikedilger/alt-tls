@@ -49,7 +49,7 @@ impl rc::hmac::Hmac for AltHmac {
     }
 }
 
-pub enum AltHmacKey {
+pub(crate) enum AltHmacKey {
     Blake3(Box<blake3::Hasher>),
     Sha256(hmac::Hmac<sha2::Sha256>),
     Sha384(hmac::Hmac<sha2::Sha384>),

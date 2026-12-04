@@ -55,6 +55,7 @@ macro_rules! impl_gcm_tls13 {
                     .map(|_| {
                         OutboundOpaqueMessage::new(
                             ContentType::ApplicationData,
+                            // RFC 8446 §5.2 fixes legacy_record_version at 0x0303
                             ProtocolVersion::TLSv1_2,
                             payload,
                         )

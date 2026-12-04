@@ -7,7 +7,7 @@ use rustls::quic::{Algorithm, HeaderProtectionKey, PacketKey, Tag};
 const TAG_LEN: usize = 16;
 
 #[derive(Clone, Copy)]
-pub enum QuicAlgorithm {
+pub(crate) enum QuicAlgorithm {
     ChaCha,
     Aes128,
     Aes256,
@@ -46,7 +46,7 @@ impl Algorithm for QuicAlgorithm {
     }
 }
 
-pub enum InnerKey {
+pub(crate) enum InnerKey {
     Key128([u8; 16]),
     Key256([u8; 32]),
 }

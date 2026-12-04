@@ -249,7 +249,10 @@ impl SigningKey {
         }
     }
 
-    /// Encode as PKCS#8 DER, as rustls uses
+    /// Encode as PKCS#8 DER, as rustls uses.
+    ///
+    /// The returned `PrivateKeyDer` holds the private key and is not wiped when dropped:
+    /// call `zeroize()` on it (it implements `zeroize::Zeroize`) when you are done with it.
     pub fn to_pkcs8_der(&self) -> Result<PrivateKeyDer<'static>, Error> {
         let doc = match self {
             SigningKey::Ed25519(k) => k.to_pkcs8_der()?,

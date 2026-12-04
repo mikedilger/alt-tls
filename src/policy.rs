@@ -28,7 +28,7 @@ use crate::{Error, RawPublicKeyVerifier, SigningKey};
 /// // Post-quantum only
 /// let policy = Policy::all()
 ///     .with_cipher_suites([alt_tls::TLS13_AES_256_GCM_SHA384])
-///     .with_kx_groups([kx::MLKEM1024, kx::SECP384R1MLKEM1024])
+///     .with_kx_groups([kx::SECP384R1MLKEM1024, kx::MLKEM1024])
 ///     .with_signature_algorithms([SignatureAlgorithm::MlDsa87]);
 /// ```
 ///
