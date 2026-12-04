@@ -62,7 +62,7 @@ impl MessageEncrypter for Tls13Cipher {
             .map(|_| {
                 OutboundOpaqueMessage::new(
                     ContentType::ApplicationData,
-                    ProtocolVersion::TLSv1_2, // WHY NOT 1_3 ?
+                    ProtocolVersion::TLSv1_2, // RFC 8446 §5.2 fixes legacy_record_version at 0x0303
                     payload,
                 )
             })
