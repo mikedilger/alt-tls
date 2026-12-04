@@ -307,7 +307,7 @@ fn test_quic_every_cipher_suite_and_kx_group() {
 
 #[test]
 fn test_quic_post_quantum_identities() {
-    // The defaults (BLAKE3 suite, ML-KEM-1024), with ML-DSA-87 keys on both sides and
+    // The defaults (BLAKE3 suite, SecP384r1MLKEM1024), with ML-DSA-87 keys on both sides and
     // optional client authentication
     let server_key = SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap();
     let client_key = SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap();

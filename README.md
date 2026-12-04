@@ -149,15 +149,18 @@ and public key in hex, the private key as PKCS#8 PEM, and the public key as PEM.
   `ecdsa_secp384r1_sha384` and `ecdsa_secp521r1_sha512`. Each peer signs with its own key's
   algorithm, and verifies any of them.
 * Key exchange groups, in preference order (see the `kx` module):
-    * `MLKEM1024`: pure ML-KEM-1024 (FIPS 203, draft-ietf-tls-mlkem)
     * `SECP384R1MLKEM1024`: hybrid P-384 ECDHE + ML-KEM-1024 (codepoint 0x11ED,
       draft-ietf-tls-ecdhe-mlkem)
+    * `MLKEM1024`: pure ML-KEM-1024 (FIPS 203, draft-ietf-tls-mlkem)
     * `X25519MLKEM768`: hybrid ML-KEM-768 + X25519 (codepoint 0x11EC,
       draft-ietf-tls-ecdhe-mlkem; the most widely deployed post-quantum group)
+    * `SECP256R1MLKEM768`: hybrid P-256 ECDHE + ML-KEM-768 (codepoint 0x11EB,
+      draft-ietf-tls-ecdhe-mlkem)
     * `MLKEM768`: pure ML-KEM-768 (FIPS 203, draft-ietf-tls-mlkem)
     * `SECP521R1`: P-521 ECDHE (classical, not post-quantum)
     * `SECP384R1`: P-384 ECDHE (classical, not post-quantum)
     * `X25519` (classical, not post-quantum)
+    * `SECP256R1`: P-256 ECDHE (classical, not post-quantum)
 * Cipher suites, in preference order:
     * `TLS13_CHACHA20_POLY1305_BLAKE3` (non-standard; only interoperates with alt-tls)
     * `TLS13_AES_256_GCM_SHA512` (non-standard; only interoperates with alt-tls)
@@ -183,8 +186,8 @@ $ cargo run --example client
 
 They also interoperate with OpenSSL 3.5+ (tested with 4.1; ML-DSA and ML-KEM need 3.5).
 As a client (choose a group with `-groups MLKEM1024`, `SecP384r1MLKEM1024`,
-`X25519MLKEM768`, `MLKEM768`, `P-521`, `P-384` or `X25519`; OpenSSL's default is
-X25519MLKEM768):
+`X25519MLKEM768`, `SecP256r1MLKEM768`, `MLKEM768`, `P-521`, `P-384`, `X25519` or `P-256`;
+OpenSSL's default is X25519MLKEM768):
 
 ```
 $ openssl s_client -connect '[::1]:4433' -tls1_3 -groups MLKEM1024 \

@@ -509,7 +509,7 @@ fn test_session_resumption() {
         // and post-quantum key exchange are kept
         assert_eq!(
             c.negotiated_key_exchange_group().map(|g| g.name()),
-            Some(rustls::NamedGroup::MLKEM1024)
+            Some(crate::kx::SECP384R1MLKEM1024.name())
         );
 
         // Resumed connections carry the peer identities from the original full handshake
@@ -984,6 +984,40 @@ fn test_data_transfer_chacha20sha512_x25519mlkem768() {
 
 /// Mutually authenticate, then transfer data both ways, using exactly this cipher
 /// suite and key exchange group
+#[test]
+fn test_data_transfer_blake3_p256() {
+    data_transfer(crate::TLS13_CHACHA20_POLY1305_BLAKE3, crate::kx::SECP256R1);
+}
+
+#[test]
+fn test_data_transfer_aes128_p256() {
+    data_transfer(crate::TLS13_AES_128_GCM_SHA256, crate::kx::SECP256R1);
+}
+
+#[test]
+fn test_data_transfer_blake3_secp256r1mlkem768() {
+    data_transfer(
+        crate::TLS13_CHACHA20_POLY1305_BLAKE3,
+        crate::kx::SECP256R1MLKEM768,
+    );
+}
+
+#[test]
+fn test_data_transfer_aes256_secp256r1mlkem768() {
+    data_transfer(
+        crate::TLS13_AES_256_GCM_SHA384,
+        crate::kx::SECP256R1MLKEM768,
+    );
+}
+
+#[test]
+fn test_data_transfer_aes256sha512_secp256r1mlkem768() {
+    data_transfer(
+        crate::TLS13_AES_256_GCM_SHA512,
+        crate::kx::SECP256R1MLKEM768,
+    );
+}
+
 fn data_transfer(
     suite: rustls::SupportedCipherSuite,
     group: &'static dyn rustls::crypto::SupportedKxGroup,

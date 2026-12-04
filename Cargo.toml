@@ -36,6 +36,7 @@ x25519-dalek = { version = "3", features = [ "static_secrets" ] }
 zeroize = { version = "1", default-features = false, features = [ "alloc" ] }
 ml-dsa = { version = "0.1", default-features = false, features = ["alloc", "pkcs8", "zeroize", "rand_core"] }
 ml-kem = { version = "0.3", default-features = false, features = ["alloc", "zeroize"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdh", "arithmetic", "alloc"] }
 p384 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa", "arithmetic", "alloc", "pkcs8", "pem"] }
 p521 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa", "arithmetic", "alloc", "pkcs8", "pem"] }
 

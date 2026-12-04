@@ -2,8 +2,10 @@
 //!
 //! * [`MLKEM1024`], [`MLKEM768`]: pure ML-KEM (FIPS 203), per draft-ietf-tls-mlkem
 //! * [`SECP384R1MLKEM1024`]: hybrid P-384 ECDHE + ML-KEM-1024, per draft-ietf-tls-ecdhe-mlkem
+//! * [`SECP256R1MLKEM768`]: hybrid P-256 ECDHE + ML-KEM-768, per draft-ietf-tls-ecdhe-mlkem
 //! * [`X25519MLKEM768`]: hybrid ML-KEM-768 + X25519, per draft-ietf-tls-ecdhe-mlkem
-//! * [`SECP521R1`], [`SECP384R1`]: classical NIST curve ECDHE (not post-quantum)
+//! * [`SECP521R1`], [`SECP384R1`], [`SECP256R1`]: classical NIST curve ECDHE (not
+//!   post-quantum)
 //! * [`X25519`]: classical X25519 ECDHE (not post-quantum)
 //!
 //! ML-KEM is a KEM rather than a Diffie-Hellman function, so the client sends an
@@ -28,7 +30,10 @@ const MLKEM768_ENCAP_KEY_LEN: usize = 1184;
 const MLKEM768_CIPHERTEXT_LEN: usize = 1088;
 const MLKEM1024_ENCAP_KEY_LEN: usize = 1568;
 const MLKEM1024_CIPHERTEXT_LEN: usize = 1568;
-const SECP384R1_POINT_LEN: usize = 97; // uncompressed: 0x04 || X || Y
+// Uncompressed points: 0x04 || X || Y
+const SECP256R1_POINT_LEN: usize = 65;
+const SECP384R1_POINT_LEN: usize = 97;
+const SECP521R1_POINT_LEN: usize = 133;
 
 const INVALID_KEY_SHARE: Error = Error::PeerMisbehaved(PeerMisbehaved::InvalidKeyShare);
 
@@ -36,14 +41,19 @@ pub use crate::x25519::X25519;
 
 /// Key exchange groups offered by default, most preferred first: post-quantum first,
 /// then classical groups strongest first.
+///
+/// At each ML-KEM strength the hybrids come before pure ML-KEM: a hybrid is secure if
+/// either of its halves is, so it is at least as strong as ML-KEM alone.
 pub static ALL_KX_GROUPS: &[&dyn SupportedKxGroup] = &[
-    MLKEM1024,
     SECP384R1MLKEM1024,
+    MLKEM1024,
     X25519MLKEM768,
+    SECP256R1MLKEM768,
     MLKEM768,
     SECP521R1,
     SECP384R1,
     X25519,
+    SECP256R1,
 ];
 
 /// Pure ML-KEM-768 (NIST security category 3).
@@ -64,6 +74,15 @@ pub static SECP384R1MLKEM1024: &dyn SupportedKxGroup = &Secp384r1MlKem1024Group;
 /// both the key shares and the concatenated shared secret. This is the most widely deployed
 /// post-quantum group.
 pub static X25519MLKEM768: &dyn SupportedKxGroup = &X25519MlKem768Group;
+
+/// Hybrid SecP256r1MLKEM768: P-256 ECDHE combined with ML-KEM-768.
+///
+/// Per draft-ietf-tls-ecdhe-mlkem the classical (ECDHE) component comes first in both
+/// the key shares and the concatenated shared secret.
+pub static SECP256R1MLKEM768: &dyn SupportedKxGroup = &Secp256r1MlKem768Group;
+
+/// Classical P-256 ECDHE (secp256r1; not post-quantum).
+pub static SECP256R1: &dyn SupportedKxGroup = &EcdhGroup::<P256>(core::marker::PhantomData);
 
 /// Classical P-384 ECDHE (secp384r1; not post-quantum).
 pub static SECP384R1: &dyn SupportedKxGroup = &EcdhGroup::<P384>(core::marker::PhantomData);
@@ -211,7 +230,8 @@ ml_kem_group!(
 );
 
 // ---------------------------------------------------------------------------
-// NIST curve ECDHE: P-384 and P-521 (P-384 is also the classical half of the hybrid)
+// NIST curve ECDHE: P-256, P-384 and P-521 (P-256 and P-384 are also the classical halves
+// of hybrids)
 // ---------------------------------------------------------------------------
 
 /// An ephemeral ECDHE key pair on a NIST curve
@@ -266,8 +286,9 @@ macro_rules! ecdh_curve {
     };
 }
 
+ecdh_curve!(P256, p256, NamedGroup::secp256r1, SECP256R1_POINT_LEN);
 ecdh_curve!(P384, p384, NamedGroup::secp384r1, SECP384R1_POINT_LEN);
-ecdh_curve!(P521, p521, NamedGroup::secp521r1, 133);
+ecdh_curve!(P521, p521, NamedGroup::secp521r1, SECP521R1_POINT_LEN);
 
 /// A key exchange group for plain ECDHE on curve `C`
 struct EcdhGroup<C>(core::marker::PhantomData<C>);
@@ -317,89 +338,124 @@ impl<C: EcdhCurve> ActiveKeyExchange for ActiveEcdh<C> {
 }
 
 // ---------------------------------------------------------------------------
-// SecP384r1MLKEM1024 hybrid
+// SecP256r1MLKEM768 and SecP384r1MLKEM1024 hybrids: ECDHE first, then ML-KEM
 // ---------------------------------------------------------------------------
 
-#[derive(Debug)]
-struct Secp384r1MlKem1024Group;
+macro_rules! ecdh_mlkem_hybrid {
+    (
+        $group:ident, $active:ident, $name:expr,
+        $curve:ident, $point_len:expr,
+        $mlkem_group:ident, $active_mlkem:ident, $encap_key_len:expr, $ciphertext_len:expr
+    ) => {
+        #[derive(Debug)]
+        struct $group;
 
-impl SupportedKxGroup for Secp384r1MlKem1024Group {
-    fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, Error> {
-        let ecdh = P384::start()?;
-        let mlkem = MlKem1024Group::generate()?;
-        let mut pub_key = Vec::with_capacity(SECP384R1_POINT_LEN + MLKEM1024_ENCAP_KEY_LEN);
-        pub_key.extend_from_slice(&ecdh.pub_key);
-        pub_key.extend_from_slice(&mlkem.pub_key);
-        Ok(Box::new(ActiveSecp384r1MlKem1024 {
-            ecdh,
-            mlkem,
-            pub_key,
-        }))
-    }
+        impl SupportedKxGroup for $group {
+            fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, Error> {
+                let ecdh = $curve::start()?;
+                let mlkem = $mlkem_group::generate()?;
+                let mut pub_key = Vec::with_capacity($point_len + $encap_key_len);
+                pub_key.extend_from_slice(&ecdh.pub_key);
+                pub_key.extend_from_slice(&mlkem.pub_key);
+                Ok(Box::new($active {
+                    ecdh,
+                    mlkem,
+                    pub_key,
+                }))
+            }
 
-    fn start_and_complete(&self, client_share: &[u8]) -> Result<CompletedKeyExchange, Error> {
-        if client_share.len() != SECP384R1_POINT_LEN + MLKEM1024_ENCAP_KEY_LEN {
-            return Err(INVALID_KEY_SHARE);
+            fn start_and_complete(
+                &self,
+                client_share: &[u8],
+            ) -> Result<CompletedKeyExchange, Error> {
+                if client_share.len() != $point_len + $encap_key_len {
+                    return Err(INVALID_KEY_SHARE);
+                }
+                let (client_ecdh, client_mlkem) = client_share.split_at($point_len);
+
+                let ecdh = $curve::start()?;
+                let ecdh_ss = ecdh.complete(client_ecdh)?;
+                let (ct, mlkem_ss) = $mlkem_group::encapsulate(client_mlkem)?;
+
+                let mut pub_key = Vec::with_capacity($point_len + $ciphertext_len);
+                pub_key.extend_from_slice(&ecdh.pub_key);
+                pub_key.extend_from_slice(&ct);
+
+                Ok(CompletedKeyExchange {
+                    group: self.name(),
+                    pub_key,
+                    secret: SharedSecret::from(concat(&ecdh_ss, &mlkem_ss)),
+                })
+            }
+
+            fn ffdhe_group(&self) -> Option<FfdheGroup<'static>> {
+                None
+            }
+
+            fn name(&self) -> NamedGroup {
+                $name
+            }
+
+            fn usable_for_version(&self, version: ProtocolVersion) -> bool {
+                version == ProtocolVersion::TLSv1_3
+            }
         }
-        let (client_ecdh, client_mlkem) = client_share.split_at(SECP384R1_POINT_LEN);
 
-        let ecdh = P384::start()?;
-        let ecdh_ss = ecdh.complete(client_ecdh)?;
-        let (ct, mlkem_ss) = MlKem1024Group::encapsulate(client_mlkem)?;
-
-        let mut pub_key = Vec::with_capacity(SECP384R1_POINT_LEN + MLKEM1024_CIPHERTEXT_LEN);
-        pub_key.extend_from_slice(&ecdh.pub_key);
-        pub_key.extend_from_slice(&ct);
-
-        Ok(CompletedKeyExchange {
-            group: self.name(),
-            pub_key,
-            secret: SharedSecret::from(concat(&ecdh_ss, &mlkem_ss)),
-        })
-    }
-
-    fn ffdhe_group(&self) -> Option<FfdheGroup<'static>> {
-        None
-    }
-
-    fn name(&self) -> NamedGroup {
-        NamedGroup::Unknown(SECP384R1MLKEM1024_CODEPOINT)
-    }
-
-    fn usable_for_version(&self, version: ProtocolVersion) -> bool {
-        version == ProtocolVersion::TLSv1_3
-    }
-}
-
-struct ActiveSecp384r1MlKem1024 {
-    ecdh: P384,
-    mlkem: ActiveMlKem1024,
-    pub_key: Vec<u8>,
-}
-
-impl ActiveKeyExchange for ActiveSecp384r1MlKem1024 {
-    fn complete(self: Box<Self>, peer_pub_key: &[u8]) -> Result<SharedSecret, Error> {
-        if peer_pub_key.len() != SECP384R1_POINT_LEN + MLKEM1024_CIPHERTEXT_LEN {
-            return Err(INVALID_KEY_SHARE);
+        struct $active {
+            ecdh: $curve,
+            mlkem: $active_mlkem,
+            pub_key: Vec<u8>,
         }
-        let (server_ecdh, server_ct) = peer_pub_key.split_at(SECP384R1_POINT_LEN);
-        let ecdh_ss = self.ecdh.complete(server_ecdh)?;
-        let mlkem_ss = self.mlkem.decapsulate(server_ct)?;
-        Ok(SharedSecret::from(concat(&ecdh_ss, &mlkem_ss)))
-    }
 
-    fn pub_key(&self) -> &[u8] {
-        &self.pub_key
-    }
+        impl ActiveKeyExchange for $active {
+            fn complete(self: Box<Self>, peer_pub_key: &[u8]) -> Result<SharedSecret, Error> {
+                if peer_pub_key.len() != $point_len + $ciphertext_len {
+                    return Err(INVALID_KEY_SHARE);
+                }
+                let (server_ecdh, server_ct) = peer_pub_key.split_at($point_len);
+                let ecdh_ss = self.ecdh.complete(server_ecdh)?;
+                let mlkem_ss = self.mlkem.decapsulate(server_ct)?;
+                Ok(SharedSecret::from(concat(&ecdh_ss, &mlkem_ss)))
+            }
 
-    fn ffdhe_group(&self) -> Option<FfdheGroup<'static>> {
-        None
-    }
+            fn pub_key(&self) -> &[u8] {
+                &self.pub_key
+            }
 
-    fn group(&self) -> NamedGroup {
-        NamedGroup::Unknown(SECP384R1MLKEM1024_CODEPOINT)
-    }
+            fn ffdhe_group(&self) -> Option<FfdheGroup<'static>> {
+                None
+            }
+
+            fn group(&self) -> NamedGroup {
+                $name
+            }
+        }
+    };
 }
+
+ecdh_mlkem_hybrid!(
+    Secp256r1MlKem768Group,
+    ActiveSecp256r1MlKem768,
+    NamedGroup::secp256r1MLKEM768,
+    P256,
+    SECP256R1_POINT_LEN,
+    MlKem768Group,
+    ActiveMlKem768,
+    MLKEM768_ENCAP_KEY_LEN,
+    MLKEM768_CIPHERTEXT_LEN
+);
+
+ecdh_mlkem_hybrid!(
+    Secp384r1MlKem1024Group,
+    ActiveSecp384r1MlKem1024,
+    NamedGroup::Unknown(SECP384R1MLKEM1024_CODEPOINT),
+    P384,
+    SECP384R1_POINT_LEN,
+    MlKem1024Group,
+    ActiveMlKem1024,
+    MLKEM1024_ENCAP_KEY_LEN,
+    MLKEM1024_CIPHERTEXT_LEN
+);
 
 // ---------------------------------------------------------------------------
 // X25519MLKEM768 hybrid
@@ -580,9 +636,46 @@ mod tests {
     }
 
     #[test]
+    fn secp256r1_mlkem768_roundtrip() {
+        roundtrip(
+            SECP256R1MLKEM768,
+            SECP256R1_POINT_LEN + MLKEM768_ENCAP_KEY_LEN,
+            SECP256R1_POINT_LEN + MLKEM768_CIPHERTEXT_LEN,
+        );
+        // The IANA codepoint
+        assert_eq!(u16::from(SECP256R1MLKEM768.name()), 0x11EB);
+        // 32-byte ECDH secret || 32-byte ML-KEM secret
+        let c = SECP256R1MLKEM768.start().unwrap();
+        let good = c.pub_key().to_vec();
+        let s = SECP256R1MLKEM768.start_and_complete(&good).unwrap();
+        assert_eq!(s.secret.secret_bytes().len(), 32 + 32);
+
+        // Wrong length
+        assert!(SECP256R1MLKEM768.start_and_complete(&good[1..]).is_err());
+        // Compressed point form is not allowed
+        let mut share = good.clone();
+        share[0] = 0x02;
+        assert!(SECP256R1MLKEM768.start_and_complete(&share).is_err());
+        // A point that is not on the curve
+        let mut share = good.clone();
+        share[SECP256R1_POINT_LEN - 1] ^= 0x01;
+        assert!(SECP256R1MLKEM768.start_and_complete(&share).is_err());
+        // An invalid ML-KEM-768 encapsulation key
+        let mut share = good.clone();
+        share[SECP256R1_POINT_LEN..].fill(0xFF);
+        assert!(SECP256R1MLKEM768.start_and_complete(&share).is_err());
+        // The client rejects a server share of the wrong length
+        assert!(c.complete(&s.pub_key[1..]).is_err());
+    }
+
+    #[test]
     fn nist_ecdhe_roundtrip() {
         // Shares are uncompressed points; secrets are the x-coordinate
-        for (group, point_len, secret_len) in [(SECP384R1, 97, 48), (SECP521R1, 133, 66)] {
+        for (group, point_len, secret_len) in [
+            (SECP256R1, 65, 32),
+            (SECP384R1, 97, 48),
+            (SECP521R1, 133, 66),
+        ] {
             roundtrip(group, point_len, point_len);
             let c = group.start().unwrap();
             let s = group.start_and_complete(c.pub_key()).unwrap();
@@ -592,7 +685,7 @@ mod tests {
 
     #[test]
     fn nist_ecdhe_rejects_bad_shares() {
-        for group in [SECP384R1, SECP521R1] {
+        for group in [SECP256R1, SECP384R1, SECP521R1] {
             let c = group.start().unwrap();
             let good = c.pub_key().to_vec();
 

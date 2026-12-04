@@ -5,8 +5,9 @@
 //!
 //! * Authentication: raw public keys, signing with post-quantum ML-DSA (87, 65 or 44), Ed25519, or
 //!   ECDSA (P-384/SHA-384, P-521/SHA-512)
-//! * Key exchange, in preference order: ML-KEM-1024, SecP384r1MLKEM1024 (hybrid),
-//!   X25519MLKEM768 (hybrid), ML-KEM-768, P-521, P-384, X25519
+//! * Key exchange, in preference order: SecP384r1MLKEM1024 (hybrid), ML-KEM-1024,
+//!   X25519MLKEM768 (hybrid), SecP256r1MLKEM768 (hybrid), ML-KEM-768, P-521, P-384, X25519,
+//!   P-256
 //! * Cipher suites, in preference order: `TLS13_CHACHA20_POLY1305_BLAKE3`,
 //!   `TLS13_AES_256_GCM_SHA512`, `TLS13_CHACHA20_POLY1305_SHA512` (these three are
 //!   non-standard), `TLS13_CHACHA20_POLY1305_SHA256`, `TLS13_AES_256_GCM_SHA384`,
@@ -136,8 +137,8 @@ pub fn client_config(
 /// A rustls `CryptoProvider` with everything alt-tls supports ([`Policy::all`]):
 ///
 /// * TLS is 1.3 only
-/// * Key exchange is ML-KEM-1024, SecP384r1MLKEM1024, X25519MLKEM768, ML-KEM-768, P-521,
-///   P-384 or X25519 (see [`kx`])
+/// * Key exchange is SecP384r1MLKEM1024, ML-KEM-1024, X25519MLKEM768, SecP256r1MLKEM768,
+///   ML-KEM-768, P-521, P-384, X25519 or P-256 (see [`kx`])
 /// * Signature algorithms/schemes are Ed25519, ML-DSA-87/65/44, ECDSA P-384/SHA-384 and
 ///   ECDSA P-521/SHA-512
 /// * Cipher suites supported include
