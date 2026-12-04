@@ -65,11 +65,24 @@ impl crypto::SupportedKxGroup for X25519Group {
     fn name(&self) -> rustls::NamedGroup {
         rustls::NamedGroup::X25519
     }
+
+    // Like every other alt-tls group: we only do TLS 1.3
+    fn usable_for_version(&self, version: rustls::ProtocolVersion) -> bool {
+        version == rustls::ProtocolVersion::TLSv1_3
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_group_is_tls13_only() {
+        for group in crate::kx::ALL_KX_GROUPS {
+            assert!(group.usable_for_version(rustls::ProtocolVersion::TLSv1_3));
+            assert!(!group.usable_for_version(rustls::ProtocolVersion::TLSv1_2));
+        }
+    }
 
     #[test]
     fn rejects_low_order_points() {
