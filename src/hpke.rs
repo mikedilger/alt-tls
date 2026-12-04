@@ -19,6 +19,7 @@ use rustls::internal::msgs::handshake::HpkeSymmetricCipherSuite;
 use rustls::{Error, OtherError};
 
 /// An HPKE key encapsulation mechanism (KEM) supported by alt-tls
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kem {
     /// DHKEM(P-256, HKDF-SHA256)
@@ -38,7 +39,7 @@ pub enum Kem {
 
 impl Kem {
     /// All supported KEMs
-    pub const ALL: [Kem; 6] = [
+    pub const ALL: &[Kem] = &[
         Kem::DhKemP256,
         Kem::DhKemP384,
         Kem::DhKemX25519,
@@ -61,6 +62,7 @@ impl Kem {
 }
 
 /// An HPKE key derivation function (KDF) supported by alt-tls
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kdf {
     /// HKDF-SHA256
@@ -73,7 +75,7 @@ pub enum Kdf {
 
 impl Kdf {
     /// All supported KDFs
-    pub const ALL: [Kdf; 3] = [Kdf::HkdfSha256, Kdf::HkdfSha384, Kdf::HkdfSha512];
+    pub const ALL: &[Kdf] = &[Kdf::HkdfSha256, Kdf::HkdfSha384, Kdf::HkdfSha512];
 
     const fn id(self) -> HpkeKdfId {
         match self {
@@ -85,6 +87,7 @@ impl Kdf {
 }
 
 /// An HPKE AEAD supported by alt-tls
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Aead {
     /// AES-128-GCM
@@ -97,7 +100,7 @@ pub enum Aead {
 
 impl Aead {
     /// All supported AEADs
-    pub const ALL: [Aead; 3] = [Aead::Aes128Gcm, Aead::Aes256Gcm, Aead::ChaCha20Poly1305];
+    pub const ALL: &[Aead] = &[Aead::Aes128Gcm, Aead::Aes256Gcm, Aead::ChaCha20Poly1305];
 
     const fn id(self) -> HpkeAeadId {
         match self {
@@ -272,9 +275,9 @@ mod tests {
     /// Every combination of supported KEM, KDF and AEAD
     fn all_suites() -> Vec<HpkeRs> {
         let mut suites = Vec::new();
-        for kem in Kem::ALL {
-            for kdf in Kdf::ALL {
-                for aead in Aead::ALL {
+        for &kem in Kem::ALL {
+            for &kdf in Kdf::ALL {
+                for &aead in Aead::ALL {
                     suites.push(HpkeRs::new(kem, kdf, aead));
                 }
             }

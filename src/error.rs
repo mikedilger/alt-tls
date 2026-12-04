@@ -1,6 +1,7 @@
 use core::fmt;
 
 /// Errors that can occur in alt-tls
+#[non_exhaustive]
 #[derive(Debug)]
 pub enum Error {
     /// Private key encoding/decoding error
