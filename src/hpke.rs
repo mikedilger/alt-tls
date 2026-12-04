@@ -12,11 +12,13 @@ use rustls::crypto::hpke::{
 // public fields of them: `rustls::internal` is the only way to name them (rustls' own
 // provider example does the same). rustls 0.24 moves them to `rustls::crypto::hpke`.
 // They are used only in this file.
+use rustls::Error;
+#[cfg(feature = "std")]
+use rustls::OtherError;
 use rustls::internal::msgs::enums::{
     HpkeAead as HpkeAeadId, HpkeKdf as HpkeKdfId, HpkeKem as HpkeKemId,
 };
 use rustls::internal::msgs::handshake::HpkeSymmetricCipherSuite;
-use rustls::{Error, OtherError};
 
 /// An HPKE key encapsulation mechanism (KEM) supported by alt-tls
 #[non_exhaustive]
@@ -140,12 +142,13 @@ impl HpkeRs {
     }
 
     fn start(&self) -> Result<hpke_rs::Hpke<HpkeRustCrypto>, Error> {
-        Ok(hpke_rs::Hpke::new(
+        hpke_rs::Hpke::try_new(
             hpke_rs::Mode::Base,
             KemAlgorithm::try_from(u16::from(self.0.kem)).map_err(other_err)?,
             KdfAlgorithm::try_from(u16::from(self.0.sym.kdf_id)).map_err(other_err)?,
             AeadAlgorithm::try_from(u16::from(self.0.sym.aead_id)).map_err(other_err)?,
-        ))
+        )
+        .map_err(other_err)
     }
 }
 
@@ -262,8 +265,8 @@ fn other_err(err: impl std::error::Error + Send + Sync + 'static) -> Error {
 }
 
 #[cfg(not(feature = "std"))]
-fn other_err(_err: impl core::any::Any) -> Error {
-    Error::Other(OtherError())
+fn other_err(err: impl core::fmt::Debug) -> Error {
+    Error::General(alloc::format!("HPKE: {err:?}"))
 }
 
 #[cfg(test)]
@@ -335,7 +338,7 @@ mod tests {
 
             // Setting up a sealer with an invalid public key should fail.
             let bad_setup_res = suite.setup_sealer(info, &HpkePublicKey(vec![]));
-            assert!(matches!(bad_setup_res.unwrap_err(), Error::Other(_)));
+            assert!(bad_setup_res.is_err());
 
             // We should be able to seal some plaintext.
             let aad = &[0xC0, 0xFF, 0xEE];
@@ -348,7 +351,7 @@ mod tests {
 
             // Setting up an opener with an invalid private key should fail.
             let bad_key_res = suite.setup_opener(&enc, info, &HpkePrivateKey::from(vec![]));
-            assert!(matches!(bad_key_res.unwrap_err(), Error::Other(_)));
+            assert!(bad_key_res.is_err());
 
             // Opening the plaintext should work with the correct opener and aad.
             let pt_prime = opener.open(aad, &ct).unwrap();
@@ -356,7 +359,7 @@ mod tests {
 
             // Opening the plaintext with the correct opener and wrong aad should fail.
             let open_res = opener.open(&[0x0], &ct);
-            assert!(matches!(open_res.unwrap_err(), Error::Other(_)));
+            assert!(open_res.is_err());
 
             // Opening the plaintext with the wrong opener should fail.
             let mut sk_rm_prime = sk.secret_bytes().to_vec();
@@ -365,7 +368,7 @@ mod tests {
                 .setup_opener(&enc, info, &HpkePrivateKey::from(sk_rm_prime))
                 .unwrap();
             let open_res = opener_two.open(aad, &ct);
-            assert!(matches!(open_res.unwrap_err(), Error::Other(_)));
+            assert!(open_res.is_err());
         }
     }
 

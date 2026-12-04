@@ -10,8 +10,10 @@ pub enum Error {
     Spki(pkcs8::spki::Error),
     /// TLS configuration error
     Rustls(rustls::Error),
-    /// The operating system random number generator failed
+    /// The configured random number generator failed
     Random,
+    /// The application-supplied clock is unavailable.
+    Time,
     /// The key's algorithm is not supported
     UnsupportedAlgorithm,
     /// The key material is invalid (e.g. the wrong length)
@@ -36,6 +38,7 @@ impl core::error::Error for Error {
             #[cfg(not(feature = "std"))]
             Error::Rustls(_) => None,
             Error::Random
+            | Error::Time
             | Error::UnsupportedAlgorithm
             | Error::InvalidKey
             | Error::MlDsaExpandedKeyOnly
@@ -51,6 +54,7 @@ impl fmt::Display for Error {
             Error::Spki(e) => write!(f, "SubjectPublicKeyInfo: {e}"),
             Error::Rustls(e) => write!(f, "TLS: {e}"),
             Error::Random => write!(f, "random number generator failure"),
+            Error::Time => write!(f, "time provider failure"),
             Error::UnsupportedAlgorithm => write!(f, "unsupported key algorithm"),
             Error::InvalidKey => write!(f, "invalid key"),
             Error::MlDsaExpandedKeyOnly => write!(

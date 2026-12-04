@@ -45,7 +45,6 @@ enum Allowed {
     /// A fixed list of keys
     Only(Vec<SubjectPublicKeyInfoDer<'static>>),
     /// A set of keys that can be changed at any time
-    #[cfg(feature = "std")]
     Set(PeerKeys),
 }
 
@@ -55,6 +54,8 @@ enum Allowed {
 /// [`RawPublicKeyVerifier::only_set`].
 ///
 /// ```
+/// # #[cfg(feature = "std")]
+/// # fn example() -> Result<(), alt_tls::Error> {
 /// use alt_tls::{PeerKeys, RawPublicKeyVerifier, SignatureAlgorithm, SigningKey};
 ///
 /// let server_key = SigningKey::generate(SignatureAlgorithm::Ed25519)?;
@@ -68,7 +69,8 @@ enum Allowed {
 /// // Later, with `server_config` in use and its session cache intact:
 /// clients.insert(&bob);
 /// clients.remove(&alice);
-/// # Ok::<(), alt_tls::Error>(())
+/// # Ok(())
+/// # }
 /// ```
 ///
 /// A change applies to every full handshake that follows. It does not touch connections
@@ -77,17 +79,36 @@ enum Allowed {
 /// carries the identity from its original handshake. Where a removal must take effect at
 /// once, check [`PeerKeys::contains`] on [`crate::peer_public_key`] after each handshake
 /// (and close open connections yourself), or turn resumption off.
-#[cfg(feature = "std")]
 #[derive(Debug, Clone, Default)]
+#[cfg(feature = "std")]
 pub struct PeerKeys(Arc<std::sync::RwLock<std::collections::HashSet<Vec<u8>>>>);
 
-#[cfg(feature = "std")]
+/// A shared, mutable set of peer keys using an application-provided mutex.
+///
+/// Clones share the same set. A change affects subsequent full handshakes, but not
+/// established connections or resumed sessions. Check the peer key after each
+/// handshake or disable resumption if removal must take effect immediately.
+#[derive(Debug, Clone)]
+#[cfg(not(feature = "std"))]
+pub struct PeerKeys(Arc<dyn crate::sync::Mutex<alloc::collections::BTreeSet<Vec<u8>>>>);
+
 impl PeerKeys {
     /// A set holding these keys
+    #[cfg(feature = "std")]
     pub fn new(keys: impl IntoIterator<Item = VerifyingKey>) -> Self {
         let set = PeerKeys::default();
         set.replace(keys);
         set
+    }
+
+    /// A set holding these keys, protected by the application's mutex.
+    #[cfg(not(feature = "std"))]
+    pub fn new<M: crate::sync::MakeMutex>(keys: impl IntoIterator<Item = VerifyingKey>) -> Self {
+        let keys = keys
+            .into_iter()
+            .map(|k| k.to_spki().as_ref().to_vec())
+            .collect();
+        Self(M::make_mutex(keys))
     }
 
     /// Add a key. Returns whether it was newly added.
@@ -106,7 +127,14 @@ impl PeerKeys {
             .into_iter()
             .map(|k| k.to_spki().as_ref().to_vec())
             .collect();
-        *self.write() = keys;
+        #[cfg(feature = "std")]
+        {
+            *self.write() = keys;
+        }
+        #[cfg(not(feature = "std"))]
+        {
+            **self.write() = keys;
+        }
     }
 
     /// Whether the set holds this key
@@ -130,12 +158,32 @@ impl PeerKeys {
 
     // Nothing here can panic while holding the lock, so it is never really poisoned
 
+    #[cfg(feature = "std")]
     fn read(&self) -> std::sync::RwLockReadGuard<'_, std::collections::HashSet<Vec<u8>>> {
         self.0.read().unwrap_or_else(|e| e.into_inner())
     }
 
+    #[cfg(feature = "std")]
     fn write(&self) -> std::sync::RwLockWriteGuard<'_, std::collections::HashSet<Vec<u8>>> {
         self.0.write().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[cfg(not(feature = "std"))]
+    fn read(
+        &self,
+    ) -> alloc::boxed::Box<
+        dyn core::ops::DerefMut<Target = alloc::collections::BTreeSet<Vec<u8>>> + '_,
+    > {
+        self.0.lock()
+    }
+
+    #[cfg(not(feature = "std"))]
+    fn write(
+        &self,
+    ) -> alloc::boxed::Box<
+        dyn core::ops::DerefMut<Target = alloc::collections::BTreeSet<Vec<u8>>> + '_,
+    > {
+        self.0.lock()
     }
 }
 
@@ -172,7 +220,6 @@ impl RawPublicKeyVerifier {
     /// Like [`RawPublicKeyVerifier::only`] (including what it says about clients), but the
     /// set can be changed afterwards without rebuilding the config, and so without losing
     /// its session cache. See [`PeerKeys`] for what a change does and does not affect.
-    #[cfg(feature = "std")]
     pub fn only_set(keys: PeerKeys) -> Self {
         RawPublicKeyVerifier {
             allowed: Allowed::Set(keys),
@@ -207,7 +254,6 @@ impl RawPublicKeyVerifier {
         let allowed = match &self.allowed {
             Allowed::Any => true,
             Allowed::Only(keys) => keys.iter().any(|k| k.as_ref() == end_entity.as_ref()),
-            #[cfg(feature = "std")]
             Allowed::Set(keys) => keys.contains_spki(end_entity.as_ref()),
         };
         if allowed {

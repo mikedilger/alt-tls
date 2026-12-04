@@ -4,12 +4,14 @@
 //! ticketer the server instead hands each client its session state, encrypted under a key
 //! that only the server knows, and keeps nothing itself.
 
+#[cfg(feature = "std")]
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use chacha20poly1305::{AeadInOut, ChaCha20Poly1305, KeyInit};
+#[cfg(feature = "std")]
 use rustls::crypto::GetRandomFailed;
 use rustls::server::ProducesTickets;
 use zeroize::Zeroizing;
@@ -27,17 +29,22 @@ const KEY_LIFETIME: u32 = 6 * 60 * 60;
 /// Makes session tickets, for stateless session resumption.
 ///
 /// ```
+/// # #[cfg(feature = "std")]
+/// # fn example() -> Result<(), alt_tls::Error> {
 /// # use alt_tls::{RawPublicKeyVerifier, SignatureAlgorithm, SigningKey};
 /// # let server_key = SigningKey::generate(SignatureAlgorithm::Ed25519)?;
 /// let mut server_config = alt_tls::server_config(&server_key, RawPublicKeyVerifier::any())?;
 /// server_config.ticketer = alt_tls::Ticketer::new()?;
-/// # Ok::<(), alt_tls::Error>(())
+/// # Ok(())
+/// # }
 /// ```
 ///
 /// Tickets are encrypted with ChaCha20-Poly1305 under a random 256-bit key (symmetric, so
 /// not threatened by quantum computers) that is replaced every six hours; a ticket is
 /// accepted for at most twelve. The keys exist only in this process's memory: tickets do
 /// not survive a restart and are not shared between processes.
+///
+/// Without `std`, `new` requires an application-supplied clock and mutex factory.
 ///
 /// A ticket holds the session's state, including the client's raw public key when the
 /// client authenticated, so it is somewhat larger than that key (an ML-DSA-87 key is 2592
@@ -47,6 +54,7 @@ pub struct Ticketer {}
 impl Ticketer {
     /// A ticketer with freshly generated keys
     // The same shape as `Ticketer::new()` in rustls' own crypto providers
+    #[cfg(feature = "std")]
     #[allow(clippy::new_ret_no_self)]
     pub fn new() -> Result<Arc<dyn ProducesTickets>, Error> {
         Ok(Arc::new(rustls::ticketer::TicketRotator::new(
@@ -54,10 +62,131 @@ impl Ticketer {
             generate,
         )?))
     }
+
+    /// A ticketer using an application-supplied clock and mutex.
+    ///
+    /// A clock failure or a backwards clock causes ticket operations to fail closed.
+    /// The clock must continue to advance across calls to limit key lifetimes.
+    #[cfg(not(feature = "std"))]
+    #[allow(clippy::new_ret_no_self)]
+    pub fn new<M: crate::sync::MakeMutex>(
+        time: Arc<dyn rustls::time_provider::TimeProvider>,
+    ) -> Result<Arc<dyn ProducesTickets>, Error> {
+        let now = time.current_time().ok_or(Error::Time)?.as_secs();
+        let state = TicketState {
+            current: Some(TimedKey {
+                ticketer: AeadTicketer::new()?,
+                created: now,
+            }),
+            previous: None,
+            last_seen: now,
+        };
+        Ok(Arc::new(NoStdTicketer {
+            time,
+            state: M::make_mutex(state),
+        }))
+    }
 }
 
+#[cfg(feature = "std")]
 fn generate() -> Result<Box<dyn ProducesTickets>, GetRandomFailed> {
     Ok(Box::new(AeadTicketer::new().map_err(|_| GetRandomFailed)?))
+}
+
+#[cfg(not(feature = "std"))]
+struct TimedKey {
+    ticketer: AeadTicketer,
+    created: u64,
+}
+
+#[cfg(not(feature = "std"))]
+struct TicketState {
+    current: Option<TimedKey>,
+    previous: Option<TimedKey>,
+    last_seen: u64,
+}
+
+#[cfg(not(feature = "std"))]
+struct NoStdTicketer {
+    time: Arc<dyn rustls::time_provider::TimeProvider>,
+    state: Arc<dyn crate::sync::Mutex<TicketState>>,
+}
+
+#[cfg(not(feature = "std"))]
+impl core::fmt::Debug for NoStdTicketer {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("NoStdTicketer").finish_non_exhaustive()
+    }
+}
+
+#[cfg(not(feature = "std"))]
+impl NoStdTicketer {
+    fn now(&self, state: &mut TicketState) -> Option<u64> {
+        let now = self.time.current_time()?.as_secs();
+        if now < state.last_seen {
+            return None;
+        }
+        state.last_seen = now;
+        if state
+            .current
+            .as_ref()
+            .is_some_and(|key| now - key.created >= u64::from(KEY_LIFETIME) * 2)
+        {
+            state.current = None;
+        }
+        if state
+            .previous
+            .as_ref()
+            .is_some_and(|key| now - key.created >= u64::from(KEY_LIFETIME) * 2)
+        {
+            state.previous = None;
+        }
+        Some(now)
+    }
+}
+
+#[cfg(not(feature = "std"))]
+impl ProducesTickets for NoStdTicketer {
+    fn enabled(&self) -> bool {
+        true
+    }
+
+    fn lifetime(&self) -> u32 {
+        KEY_LIFETIME * 2
+    }
+
+    fn encrypt(&self, plain: &[u8]) -> Option<Vec<u8>> {
+        let mut state = self.state.lock();
+        let now = self.now(&mut state)?;
+        if state
+            .current
+            .as_ref()
+            .is_none_or(|key| now - key.created >= u64::from(KEY_LIFETIME))
+        {
+            let next = TimedKey {
+                ticketer: AeadTicketer::new().ok()?,
+                created: now,
+            };
+            state.previous = state.current.replace(next);
+        }
+        state.current.as_ref()?.ticketer.encrypt(plain)
+    }
+
+    fn decrypt(&self, ticket: &[u8]) -> Option<Vec<u8>> {
+        let mut state = self.state.lock();
+        self.now(&mut state)?;
+        if let Some(plain) = state
+            .current
+            .as_ref()
+            .and_then(|key| key.ticketer.decrypt(ticket))
+        {
+            return Some(plain);
+        }
+        state
+            .previous
+            .as_ref()
+            .and_then(|key| key.ticketer.decrypt(ticket))
+    }
 }
 
 /// Encrypts tickets under one key. `TicketRotator` replaces it as time passes.
