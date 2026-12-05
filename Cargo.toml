@@ -13,6 +13,22 @@ edition = "2024"
 default = ["std"]
 std = [ "rustls/std", "blake3/std", "hpke-rs/std", "hpke-rs-crypto/std" ]
 
+[[bin]]
+name = "generate_identity"
+required-features = ["std"]
+
+[[bin]]
+name = "import_identity"
+required-features = ["std"]
+
+[[example]]
+name = "client"
+required-features = ["std"]
+
+[[example]]
+name = "server"
+required-features = ["std"]
+
 [dependencies]
 aead = { version = "0.6", default-features = false }
 aes-gcm = { version = "0.11", default-features = false, features = [ "aes", "alloc", "zeroize" ] }
@@ -23,12 +39,12 @@ crypto-common = { version = "0.2", default-features = false }
 ed25519-dalek = { version = "3", default-features = false, features = [ "pkcs8", "pem", "rand_core", "zeroize", "fast" ] }
 getrandom = { version = "0.4", features = [ "sys_rng" ] }
 hmac = { version = "0.13", features = [ "zeroize" ] }
-hpke-rs = "0.8"
+hpke-rs = "0.8.1"
 hpke-rs-crypto = "0.8"
 hpke-rs-rust-crypto = { version = "0.8", features = [ "experimental" ] }  # ML-KEM HPKE is behind "experimental"
 pkcs8 = { version = "0.11", features = [ "pem", "alloc" ] }
 rand_core = "0.10"
-rustls = { version = "0.23.47", default-features = false, features = [ "logging" ] }
+rustls = { version = "0.23.47", default-features = false, features = [ "logging", "hashbrown" ] }
 sha2 = { version = "0.11", default-features = false }
 x25519-dalek = { version = "3", features = [ "static_secrets" ] }
 zeroize = { version = "1", default-features = false, features = [ "alloc" ] }

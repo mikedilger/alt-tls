@@ -1,19 +1,16 @@
 //! Choosing which algorithms to use and to accept from peers.
 
-#[cfg(feature = "std")]
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use rustls::SupportedCipherSuite;
 use rustls::crypto::{CryptoProvider, SupportedKxGroup};
-#[cfg(feature = "std")]
 use rustls::{
     ClientConfig, ServerConfig, SignatureScheme, client::AlwaysResolvesClientRawPublicKeys,
     server::AlwaysResolvesServerRawPublicKeys, sign::CertifiedKey,
 };
 
 use crate::SignatureAlgorithm;
-#[cfg(feature = "std")]
 use crate::{Error, RawPublicKeyVerifier, SigningKey};
 
 /// Which cipher suites, key exchange groups and signature algorithms to use and accept.
@@ -32,8 +29,8 @@ use crate::{Error, RawPublicKeyVerifier, SigningKey};
 ///     .with_signature_algorithms([SignatureAlgorithm::MlDsa87]);
 /// ```
 ///
-/// Then build rustls configs with [`Policy::server_config`] and
-/// [`Policy::client_config`].
+/// Then build rustls configs with [`Policy::server_config_with_time`] and
+/// [`Policy::client_config_with_time`], or the `std` convenience methods.
 ///
 /// The signature algorithms restrict the peer keys accepted: a peer key of any other
 /// algorithm is rejected, even if it is pinned with [`RawPublicKeyVerifier::only`]. They
@@ -124,7 +121,6 @@ impl Policy {
     }
 
     /// Every list must be non-empty, or no handshake could succeed
-    #[cfg(feature = "std")]
     fn check(&self) -> Result<(), Error> {
         if self.cipher_suites.is_empty()
             || self.kx_groups.is_empty()
@@ -143,10 +139,27 @@ impl Policy {
         identity: &SigningKey,
         clients: RawPublicKeyVerifier,
     ) -> Result<ServerConfig, Error> {
+        self.server_config_with_time(
+            identity,
+            clients,
+            Arc::new(rustls::time_provider::DefaultTimeProvider),
+        )
+    }
+
+    /// Build a server config with an application-supplied clock.
+    ///
+    /// Without rustls's `std` feature, session storage is disabled by default.
+    /// Set `session_storage` to a suitable store to enable stateful resumption.
+    pub fn server_config_with_time(
+        &self,
+        identity: &SigningKey,
+        clients: RawPublicKeyVerifier,
+        time: Arc<dyn rustls::time_provider::TimeProvider>,
+    ) -> Result<ServerConfig, Error> {
         self.check()?;
         let clients = clients.with_signature_algorithms(self.signature_algorithms.clone());
         Ok(
-            ServerConfig::builder_with_provider(Arc::new(self.provider()))
+            ServerConfig::builder_with_details(Arc::new(self.provider()), time)
                 .with_protocol_versions(&[&rustls::version::TLS13])?
                 .with_client_cert_verifier(clients.into_arc())
                 .with_cert_resolver(Arc::new(AlwaysResolvesServerRawPublicKeys::new(
@@ -167,9 +180,26 @@ impl Policy {
         identity: Option<&SigningKey>,
         server: RawPublicKeyVerifier,
     ) -> Result<ClientConfig, Error> {
+        self.client_config_with_time(
+            identity,
+            server,
+            Arc::new(rustls::time_provider::DefaultTimeProvider),
+        )
+    }
+
+    /// Build a client config with an application-supplied clock.
+    ///
+    /// Without rustls's `std` feature, session storage is disabled by default.
+    /// Set `resumption` to a suitable store to enable resumption.
+    pub fn client_config_with_time(
+        &self,
+        identity: Option<&SigningKey>,
+        server: RawPublicKeyVerifier,
+        time: Arc<dyn rustls::time_provider::TimeProvider>,
+    ) -> Result<ClientConfig, Error> {
         self.check()?;
         let server = server.with_signature_algorithms(self.signature_algorithms.clone());
-        let builder = ClientConfig::builder_with_provider(Arc::new(self.provider()))
+        let builder = ClientConfig::builder_with_details(Arc::new(self.provider()), time)
             .with_protocol_versions(&[&rustls::version::TLS13])?
             .dangerous()
             .with_custom_certificate_verifier(server.into_arc());
@@ -185,11 +215,9 @@ impl Policy {
 }
 
 /// Advertises raw public key client authentication but has no key to present
-#[cfg(feature = "std")]
 #[derive(Debug)]
 struct NoClientRawPublicKey;
 
-#[cfg(feature = "std")]
 impl rustls::client::ResolvesClientCert for NoClientRawPublicKey {
     fn resolve(
         &self,

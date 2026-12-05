@@ -3,6 +3,7 @@
 //! Peers present a bare SubjectPublicKeyInfo instead of an X.509 certificate.
 //! There are no names, issuers, or validity periods: identity *is* the public key.
 
+use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
@@ -45,7 +46,6 @@ enum Allowed {
     /// A fixed list of keys
     Only(Vec<SubjectPublicKeyInfoDer<'static>>),
     /// A set of keys that can be changed at any time
-    #[cfg(feature = "std")]
     Set(PeerKeys),
 }
 
@@ -55,6 +55,8 @@ enum Allowed {
 /// [`RawPublicKeyVerifier::only_set`].
 ///
 /// ```
+/// # #[cfg(feature = "std")]
+/// # fn main() -> Result<(), alt_tls::Error> {
 /// use alt_tls::{PeerKeys, RawPublicKeyVerifier, SignatureAlgorithm, SigningKey};
 ///
 /// let server_key = SigningKey::generate(SignatureAlgorithm::Ed25519)?;
@@ -68,7 +70,10 @@ enum Allowed {
 /// // Later, with `server_config` in use and its session cache intact:
 /// clients.insert(&bob);
 /// clients.remove(&alice);
-/// # Ok::<(), alt_tls::Error>(())
+/// # Ok(())
+/// # }
+/// # #[cfg(not(feature = "std"))]
+/// # fn main() {}
 /// ```
 ///
 /// A change applies to every full handshake that follows. It does not touch connections
@@ -77,36 +82,49 @@ enum Allowed {
 /// carries the identity from its original handshake. Where a removal must take effect at
 /// once, check [`PeerKeys::contains`] on [`crate::peer_public_key`] after each handshake
 /// (and close open connections yourself), or turn resumption off.
-#[cfg(feature = "std")]
-#[derive(Debug, Clone, Default)]
-pub struct PeerKeys(Arc<std::sync::RwLock<std::collections::HashSet<Vec<u8>>>>);
+///
+/// With the `std` feature, [`PeerKeys::new`] protects the set with a std mutex. Otherwise
+/// use [`PeerKeys::with_mutex`] with an application-provided [`crate::sync::MakeMutex`].
+#[derive(Debug, Clone)]
+pub struct PeerKeys(Arc<dyn crate::sync::Mutex<BTreeSet<Vec<u8>>>>);
 
 #[cfg(feature = "std")]
+impl Default for PeerKeys {
+    fn default() -> Self {
+        PeerKeys::new([])
+    }
+}
+
 impl PeerKeys {
     /// A set holding these keys
+    #[cfg(feature = "std")]
     pub fn new(keys: impl IntoIterator<Item = VerifyingKey>) -> Self {
-        let set = PeerKeys::default();
-        set.replace(keys);
-        set
+        Self::with_mutex::<crate::sync::StdMakeMutex>(keys)
+    }
+
+    /// A set holding these keys, protected by a mutex made by `M`.
+    ///
+    /// Available with or without `std`; without it this is the only constructor.
+    pub fn with_mutex<M: crate::sync::MakeMutex>(
+        keys: impl IntoIterator<Item = VerifyingKey>,
+    ) -> Self {
+        Self(M::make_mutex(spkis(keys)))
     }
 
     /// Add a key. Returns whether it was newly added.
     pub fn insert(&self, key: &VerifyingKey) -> bool {
-        self.write().insert(key.to_spki().as_ref().to_vec())
+        self.0.lock().insert(key.to_spki().as_ref().to_vec())
     }
 
     /// Remove a key. Returns whether it was present.
     pub fn remove(&self, key: &VerifyingKey) -> bool {
-        self.write().remove(key.to_spki().as_ref())
+        self.0.lock().remove(key.to_spki().as_ref())
     }
 
     /// Replace the whole set, in one step
     pub fn replace(&self, keys: impl IntoIterator<Item = VerifyingKey>) {
-        let keys = keys
-            .into_iter()
-            .map(|k| k.to_spki().as_ref().to_vec())
-            .collect();
-        *self.write() = keys;
+        let keys = spkis(keys);
+        **self.0.lock() = keys;
     }
 
     /// Whether the set holds this key
@@ -116,27 +134,23 @@ impl PeerKeys {
 
     /// The number of keys in the set
     pub fn len(&self) -> usize {
-        self.read().len()
+        self.0.lock().len()
     }
 
     /// Whether the set is empty (and so accepts nobody)
     pub fn is_empty(&self) -> bool {
-        self.read().is_empty()
+        self.0.lock().is_empty()
     }
 
     fn contains_spki(&self, spki: &[u8]) -> bool {
-        self.read().contains(spki)
+        self.0.lock().contains(spki)
     }
+}
 
-    // Nothing here can panic while holding the lock, so it is never really poisoned
-
-    fn read(&self) -> std::sync::RwLockReadGuard<'_, std::collections::HashSet<Vec<u8>>> {
-        self.0.read().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn write(&self) -> std::sync::RwLockWriteGuard<'_, std::collections::HashSet<Vec<u8>>> {
-        self.0.write().unwrap_or_else(|e| e.into_inner())
-    }
+fn spkis(keys: impl IntoIterator<Item = VerifyingKey>) -> BTreeSet<Vec<u8>> {
+    keys.into_iter()
+        .map(|k| k.to_spki().as_ref().to_vec())
+        .collect()
 }
 
 impl RawPublicKeyVerifier {
@@ -172,7 +186,6 @@ impl RawPublicKeyVerifier {
     /// Like [`RawPublicKeyVerifier::only`] (including what it says about clients), but the
     /// set can be changed afterwards without rebuilding the config, and so without losing
     /// its session cache. See [`PeerKeys`] for what a change does and does not affect.
-    #[cfg(feature = "std")]
     pub fn only_set(keys: PeerKeys) -> Self {
         RawPublicKeyVerifier {
             allowed: Allowed::Set(keys),
@@ -207,7 +220,6 @@ impl RawPublicKeyVerifier {
         let allowed = match &self.allowed {
             Allowed::Any => true,
             Allowed::Only(keys) => keys.iter().any(|k| k.as_ref() == end_entity.as_ref()),
-            #[cfg(feature = "std")]
             Allowed::Set(keys) => keys.contains_spki(end_entity.as_ref()),
         };
         if allowed {

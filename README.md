@@ -109,6 +109,59 @@ unauthenticated. `Policy::provider()` gives a rustls `CryptoProvider` if you bui
 configs yourself; then also restrict your verifier with
 `RawPublicKeyVerifier::with_signature_algorithms()`.
 
+## no_std
+
+Disable default features to use alt-tls with `no_std` and `alloc`. The application must
+provide an allocator and a target with the atomics required by `Arc` and the crypto
+dependencies. On targets without an OS random source, configure
+[getrandom's custom backend](https://docs.rs/getrandom/0.4/getrandom/#custom-backend) in the
+application, using a cryptographically secure entropy source. This backend supplies
+randomness for key generation, signatures, key exchange, tickets and HPKE. Never use a
+predictable test generator in production.
+
+Use `server_config_with_time` and `client_config_with_time` (or the corresponding `Policy`
+methods) with an `Arc<dyn rustls::time_provider::TimeProvider>`. rustls uses the clock for
+session freshness; provide a reliable clock that advances and reports failures as `None`.
+Use rustls's unbuffered connection API and an application-provided transport.
+
+Mutable peer keys and rotating stateless tickets also require an implementation of
+`alt_tls::sync::MakeMutex`. It must provide mutual exclusion appropriate to every execution
+context that can use the protected data; a spin lock may deadlock when interrupted by code
+that takes the same lock. Ticket operations perform cryptography and may obtain entropy while
+holding this mutex. `PeerKeys::with_mutex` and `Ticketer::with_clock` exist with and without
+`std`, so a library written for no_std keeps compiling when another crate enables `std`.
+For example, with an application-defined `Locks` and `clock`:
+
+```rust,ignore
+let peers = alt_tls::PeerKeys::with_mutex::<Locks>([client_key.verifying_key()]);
+let mut server = alt_tls::server_config_with_time(
+    &server_key, alt_tls::RawPublicKeyVerifier::only_set(peers), clock.clone(),
+)?;
+server.ticketer = alt_tls::Ticketer::with_clock::<Locks>(clock.clone())?;
+```
+
+In no_std, rustls disables its default session caches. To enable stateful resumption, set
+`server.session_storage` to `rustls::server::ServerSessionMemoryCache::new::<Locks>(256)`
+and set `client.resumption` to `rustls::client::Resumption::store` with an
+`Arc::new(rustls::client::ClientSessionMemoryCache::new::<Locks>(256))`. These caches
+require `Locks` to implement rustls's separate
+`rustls::lock::MakeMutex` trait. A stateless ticketer still requires a client session store.
+Alternatively supply your own rustls session stores. The constructors of rustls's caches
+differ if another dependency enables rustls's `std` feature.
+
+The no_std ticketer rejects operations when the clock is unavailable or moves backwards.
+Its clock must continue to advance: a stopped clock cannot enforce ticket expiry. Tickets
+are accepted for at most twelve hours after their key was generated.
+
+The command-line tools, `std::io` conversion and network examples require `std`. rustls
+0.23 also gates its QUIC connection API on `std`; alt-tls's QUIC cryptographic algorithms
+remain available, but a QUIC connection cannot be constructed through rustls without `std`.
+
+The isolated no_std consumer tests can be run with
+`cargo test --manifest-path tests/no_std/Cargo.toml`. On Linux, add
+`RUSTFLAGS='--cfg getrandom_backend="custom"'` and `--features custom-entropy-test` to
+exercise entropy failures with the test-only backend.
+
 ## Identity Management
 
 Keys are `SigningKey` (private) and `VerifyingKey` (public), for a `SignatureAlgorithm`

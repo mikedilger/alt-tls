@@ -15,9 +15,13 @@
 //!
 //! All of these are used by default. Choose the ones you trust with a [`Policy`].
 //!
-//! See [`server_config`] and [`client_config`] for the quickest way to get going:
+//! See [`server_config_with_time`] and [`client_config_with_time`] for portable
+//! configuration. With the default `std` feature, the convenience functions
+//! `server_config` and `client_config` use the system clock:
 //!
 //! ```
+//! # #[cfg(feature = "std")]
+//! # fn main() -> Result<(), alt_tls::Error> {
 //! use alt_tls::{RawPublicKeyVerifier, SignatureAlgorithm, SigningKey};
 //!
 //! // Each side has an identity
@@ -35,7 +39,10 @@
 //!     Some(&client_key),
 //!     RawPublicKeyVerifier::only([server_key.verifying_key()]),
 //! )?;
-//! # Ok::<(), alt_tls::Error>(())
+//! # Ok(())
+//! # }
+//! # #[cfg(not(feature = "std"))]
+//! # fn main() {}
 //! ```
 //!
 //! [rustls]: https://crates.io/crates/rustls
@@ -71,20 +78,18 @@ mod policy;
 pub use policy::Policy;
 mod quic;
 mod rpk;
-#[cfg(feature = "std")]
+pub mod sync;
 pub use rpk::PeerKeys;
 pub use rpk::RawPublicKeyVerifier;
-#[cfg(feature = "std")]
 mod ticketer;
-#[cfg(feature = "std")]
 pub use ticketer::Ticketer;
 mod tls13;
 pub use tls13::*;
 mod x25519;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "std"))]
 mod quic_test;
-#[cfg(test)]
+#[cfg(all(test, feature = "std"))]
 mod test;
 
 use rustls::SignatureScheme;
@@ -120,6 +125,15 @@ pub fn server_config(
     Policy::all().server_config(identity, clients)
 }
 
+/// Like [`Policy::server_config_with_time`], using [`Policy::all`].
+pub fn server_config_with_time(
+    identity: &SigningKey,
+    clients: RawPublicKeyVerifier,
+    time: Arc<dyn rustls::time_provider::TimeProvider>,
+) -> Result<rustls::ServerConfig, Error> {
+    Policy::all().server_config_with_time(identity, clients, time)
+}
+
 #[cfg(feature = "std")]
 /// A TLS 1.3 client config that verifies the server with `server` (normally
 /// `RawPublicKeyVerifier::only([server_key])`) and optionally authenticates as `identity`.
@@ -132,6 +146,15 @@ pub fn client_config(
     server: RawPublicKeyVerifier,
 ) -> Result<rustls::ClientConfig, Error> {
     Policy::all().client_config(identity, server)
+}
+
+/// Like [`Policy::client_config_with_time`], using [`Policy::all`].
+pub fn client_config_with_time(
+    identity: Option<&SigningKey>,
+    server: RawPublicKeyVerifier,
+    time: Arc<dyn rustls::time_provider::TimeProvider>,
+) -> Result<rustls::ClientConfig, Error> {
+    Policy::all().client_config_with_time(identity, server, time)
 }
 
 /// A rustls `CryptoProvider` with everything alt-tls supports ([`Policy::all`]):

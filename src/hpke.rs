@@ -140,12 +140,13 @@ impl HpkeRs {
     }
 
     fn start(&self) -> Result<hpke_rs::Hpke<HpkeRustCrypto>, Error> {
-        Ok(hpke_rs::Hpke::new(
+        hpke_rs::Hpke::try_new(
             hpke_rs::Mode::Base,
             KemAlgorithm::try_from(u16::from(self.0.kem)).map_err(other_err)?,
             KdfAlgorithm::try_from(u16::from(self.0.sym.kdf_id)).map_err(other_err)?,
             AeadAlgorithm::try_from(u16::from(self.0.sym.aead_id)).map_err(other_err)?,
-        ))
+        )
+        .map_err(other_err)
     }
 }
 
@@ -256,13 +257,15 @@ impl HpkeOpener for HpkeRsReceiver {
     }
 }
 
+// HPKE failures are `Error::Other` in every build, as in rustls' own HPKE providers. Without
+// `std`, rustls' `OtherError` has no field, so the hpke-rs error cannot be carried.
 #[cfg(feature = "std")]
 fn other_err(err: impl std::error::Error + Send + Sync + 'static) -> Error {
     Error::Other(OtherError(alloc::sync::Arc::new(err)))
 }
 
 #[cfg(not(feature = "std"))]
-fn other_err(_err: impl core::any::Any) -> Error {
+fn other_err<E>(_err: E) -> Error {
     Error::Other(OtherError())
 }
 

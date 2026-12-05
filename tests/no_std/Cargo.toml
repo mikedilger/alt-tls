@@ -1,0 +1,15 @@
+[package]
+name = "alt-tls-no-std-tests"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+custom-entropy-test = []
+
+[dependencies]
+alt-tls = { path = "../..", default-features = false }
+rustls = { version = "0.23.47", default-features = false, features = ["hashbrown"] }
+getrandom = { version = "0.4", features = ["sys_rng"] }
+
+[workspace]

@@ -1122,3 +1122,20 @@ fn data_transfer(
         assert!(received[i] == proper[i], "Fails at byte {i}");
     }
 }
+
+// The constructors written for no_std must keep working when `std` is enabled, so that a
+// no_std library still compiles when another crate in the build enables alt-tls's `std`.
+#[test]
+fn test_portable_constructors_with_std() {
+    use crate::sync::StdMakeMutex;
+
+    let key = generate_signing_key();
+    let keys = crate::PeerKeys::with_mutex::<StdMakeMutex>([key.verifying_key()]);
+    assert!(keys.contains(&key.verifying_key()));
+
+    let clock: Arc<dyn rustls::time_provider::TimeProvider> =
+        Arc::new(rustls::time_provider::DefaultTimeProvider);
+    let ticketer = crate::Ticketer::with_clock::<StdMakeMutex>(clock).unwrap();
+    let ticket = ticketer.encrypt(b"session").unwrap();
+    assert_eq!(ticketer.decrypt(&ticket).unwrap(), b"session");
+}
