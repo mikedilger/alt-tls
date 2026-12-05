@@ -162,6 +162,10 @@ The isolated no_std consumer tests can be run with
 `RUSTFLAGS='--cfg getrandom_backend="custom"'` and `--features custom-entropy-test` to
 exercise entropy failures with the test-only backend.
 
+`./check.sh` runs every check, including a no_std build for the bare-metal
+`thumbv7em-none-eabihf` target. Only that build catches a dependency that quietly needs
+`std`; the host tests cannot.
+
 ## Identity Management
 
 Keys are `SigningKey` (private) and `VerifyingKey` (public), for a `SignatureAlgorithm`
