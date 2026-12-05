@@ -1,6 +1,6 @@
 [package]
 name = "alt-tls"
-version = "0.1.0"
+version = "1.0.0"
 description = "TLS providers for rustls that support modern alternates"
 authors = [ "Mike Dilger <mike@mikedilger.com>" ]
 readme = "README.md"
